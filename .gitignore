@@ -1,0 +1,102 @@
+# Compiled Object Files
+*.o
+*.obj
+*.ko
+*.elf
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Libraries
+*.lib
+*.a
+*.la
+*.lo
+
+# Shared Objects
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Executables
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+*.hex
+mojodb
+demo_phase1
+
+# Build Directory
+build/
+bin/
+obj/
+
+# Database Files
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Test Output
+tests/*.out
+tests/test_*
+test_results/
+*.test
+
+# Debug Files
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# Valgrind Output
+*.valgrind
+valgrind-out.txt
+vgcore.*
+
+# Core Dumps
+core
+core.*
+*.core
+
+# IDE and Editor Files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Dependencies
+*.d
+.depend
+
+# CMake (if used later)
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile.bak
+
+# Temporary Files
+*.tmp
+*.temp
+*.log
+*.bak
+*.orig
+
+# OS Files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Plan Files (Claude Code)
+.claude/
+
+# Backup Files
+*~
+*.backup
