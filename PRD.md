@@ -1,36 +1,36 @@
-# MojoDB - Product Requirements Document
+# MojoDB - 제품 요구사항 문서
 
-**Version**: 0.1.0
-**Author**: mojo
-**Last Updated**: 2026-01-06
-**Purpose**: Learning DBMS internals / Graduation project
-
----
-
-## 1. Project Overview
-
-### 1.1 Vision
-MojoDB is a lightweight, educational database management system (DBMS) inspired by SQLite. The project aims to provide hands-on experience with core DBMS concepts by implementing a functional relational database from scratch in C.
-
-### 1.2 Goals
-- Demonstrate deep understanding of DBMS internal architecture
-- Implement a working storage engine with B-tree data structures
-- Build a SQL parser and query executor from scratch
-- Create a practical graduation project showcasing systems programming skills
-- Produce clean, well-documented code suitable for educational purposes
-
-### 1.3 Target Scope
-MojoDB focuses on **extended SQL capabilities** with emphasis on:
-- Storage engine fundamentals (B-tree, paging)
-- Query processing (parsing, planning, execution)
-- Index-based query optimization
-- Basic relational operations (WHERE, JOIN)
+**버전**: 0.1.0
+**작성자**: mojo
+**최종 수정**: 2026-01-06
+**목적**: DBMS 내부 학습 / 졸업 프로젝트
 
 ---
 
-## 2. Functional Requirements
+## 1. 프로젝트 개요
 
-### 2.1 Data Definition Language (DDL)
+### 1.1 비전
+MojoDB는 SQLite에서 영감을 받은 경량 교육용 데이터베이스 관리 시스템(DBMS)입니다. 이 프로젝트는 C 언어로 관계형 데이터베이스를 처음부터 구현함으로써 핵심 DBMS 개념에 대한 실습 경험을 제공하는 것을 목표로 합니다.
+
+### 1.2 목표
+- DBMS 내부 아키텍처에 대한 깊은 이해 입증
+- B-tree 자료구조를 사용한 동작하는 스토리지 엔진 구현
+- SQL 파서와 쿼리 실행기를 처음부터 구축
+- 시스템 프로그래밍 기술을 보여주는 실용적인 졸업 프로젝트 생성
+- 교육 목적으로 적합한 깔끔하고 잘 문서화된 코드 작성
+
+### 1.3 목표 범위
+MojoDB는 다음에 중점을 둔 **확장된 SQL 기능**에 초점을 맞춥니다:
+- 스토리지 엔진 기초 (B-tree, 페이징)
+- 쿼리 처리 (파싱, 계획, 실행)
+- 인덱스 기반 쿼리 최적화
+- 기본 관계 연산 (WHERE, JOIN)
+
+---
+
+## 2. 기능 요구사항
+
+### 2.1 데이터 정의 언어 (DDL)
 
 #### CREATE TABLE
 ```sql
@@ -40,39 +40,39 @@ CREATE TABLE table_name (
     column3 INTEGER
 );
 ```
-- Support multiple columns with basic data types
-- Support PRIMARY KEY constraint
-- Enforce column name uniqueness within a table
+- 기본 데이터 타입을 가진 여러 컬럼 지원
+- PRIMARY KEY 제약조건 지원
+- 테이블 내 컬럼 이름 고유성 강제
 
 #### DROP TABLE
 ```sql
 DROP TABLE table_name;
 ```
-- Remove table and all associated data
-- Remove all indexes associated with the table
+- 테이블 및 모든 관련 데이터 제거
+- 테이블과 연관된 모든 인덱스 제거
 
 #### CREATE INDEX
 ```sql
 CREATE INDEX index_name ON table_name(column_name);
 ```
-- Create B-tree index on specified column
-- Auto-create index for PRIMARY KEY columns
+- 지정된 컬럼에 B-tree 인덱스 생성
+- PRIMARY KEY 컬럼에 대한 인덱스 자동 생성
 
 #### DROP INDEX
 ```sql
 DROP INDEX index_name;
 ```
-- Remove specified index from the database
+- 데이터베이스에서 지정된 인덱스 제거
 
-### 2.2 Data Manipulation Language (DML)
+### 2.2 데이터 조작 언어 (DML)
 
 #### INSERT
 ```sql
 INSERT INTO table_name VALUES (value1, value2, value3);
 INSERT INTO table_name (column1, column3) VALUES (value1, value3);
 ```
-- Support full row insertion
-- Support partial column insertion with column specification
+- 전체 행 삽입 지원
+- 컬럼 지정을 통한 부분 컬럼 삽입 지원
 
 #### SELECT
 ```sql
@@ -81,111 +81,111 @@ SELECT column1, column2 FROM table_name;
 SELECT * FROM table_name WHERE column1 = 100;
 SELECT * FROM table_name WHERE column1 > 50 AND column2 = 'text';
 ```
-- Support column selection (wildcard and specific columns)
-- Support WHERE clause with comparison operators
-- Support logical operators (AND, OR)
+- 컬럼 선택 지원 (와일드카드 및 특정 컬럼)
+- 비교 연산자를 사용한 WHERE 절 지원
+- 논리 연산자 지원 (AND, OR)
 
 #### UPDATE
 ```sql
 UPDATE table_name SET column1 = value WHERE condition;
 ```
-- Update rows matching WHERE condition
-- Support single column updates
+- WHERE 조건에 맞는 행 업데이트
+- 단일 컬럼 업데이트 지원
 
 #### DELETE
 ```sql
 DELETE FROM table_name WHERE condition;
 ```
-- Delete rows matching WHERE condition
-- Support unconditional deletion (all rows)
+- WHERE 조건에 맞는 행 삭제
+- 무조건 삭제 지원 (모든 행)
 
 #### JOIN
 ```sql
 SELECT * FROM table1 INNER JOIN table2 ON table1.id = table2.foreign_id;
 ```
-- Support INNER JOIN operations
-- Support ON clause for join conditions
+- INNER JOIN 연산 지원
+- 조인 조건을 위한 ON 절 지원
 
-### 2.3 Query Features
+### 2.3 쿼리 기능
 
-#### WHERE Clause Support
-- **Comparison Operators**: `=`, `!=`, `<`, `>`, `<=`, `>=`
-- **Logical Operators**: `AND`, `OR`
-- **Expression Evaluation**: Integer and text comparisons
+#### WHERE 절 지원
+- **비교 연산자**: `=`, `!=`, `<`, `>`, `<=`, `>=`
+- **논리 연산자**: `AND`, `OR`
+- **표현식 평가**: 정수 및 텍스트 비교
 
-#### Index Usage
-- Automatic index selection for WHERE clause optimization
-- Use B-tree indexes to speed up equality and range queries
+#### 인덱스 사용
+- WHERE 절 최적화를 위한 자동 인덱스 선택
+- 동등 및 범위 쿼리 속도 향상을 위한 B-tree 인덱스 사용
 
-### 2.4 Data Types
+### 2.4 데이터 타입
 
 #### INTEGER
-- Signed 64-bit integers
-- Range: -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807
-- Storage: 8 bytes
+- 부호 있는 64비트 정수
+- 범위: -9,223,372,036,854,775,808 ~ 9,223,372,036,854,775,807
+- 저장 크기: 8바이트
 
 #### TEXT
-- Variable-length strings
-- Encoding: UTF-8
-- Maximum length: 4KB per value
+- 가변 길이 문자열
+- 인코딩: UTF-8
+- 최대 길이: 값당 4KB
 
 ---
 
-## 3. Technical Requirements
+## 3. 기술 요구사항
 
-### 3.1 Storage Engine
+### 3.1 스토리지 엔진
 
-#### B-tree Implementation
-- **Structure**: Multi-level B-tree for efficient data storage and retrieval
-- **Node Types**: Internal nodes and leaf nodes
-- **Order**: Configurable (default: order 4 for educational clarity)
-- **Operations**: Insert, search, delete, traverse
-- **Balancing**: Automatic node splitting and merging
+#### B-tree 구현
+- **구조**: 효율적인 데이터 저장 및 검색을 위한 다단계 B-tree
+- **노드 타입**: 내부 노드 및 리프 노드
+- **차수**: 구성 가능 (기본값: 교육적 명확성을 위한 차수 4)
+- **연산**: 삽입, 검색, 삭제, 순회
+- **균형 조정**: 자동 노드 분할 및 병합
 
-#### Paging System
-- **Page Size**: 4KB (4096 bytes) fixed-size pages
-- **Page Types**:
-  - Metadata page (page 0)
-  - Table leaf pages
-  - Table internal pages
-  - Index leaf pages
-  - Index internal pages
-- **Buffer Pool**: In-memory cache for frequently accessed pages
-- **Page Management**: Free page tracking and allocation
+#### 페이징 시스템
+- **페이지 크기**: 4KB (4096 바이트) 고정 크기 페이지
+- **페이지 타입**:
+  - 메타데이터 페이지 (페이지 0)
+  - 테이블 리프 페이지
+  - 테이블 내부 페이지
+  - 인덱스 리프 페이지
+  - 인덱스 내부 페이지
+- **버퍼 풀**: 자주 접근하는 페이지를 위한 메모리 내 캐시
+- **페이지 관리**: 빈 페이지 추적 및 할당
 
-#### File Format
-- **Single-file Database**: All data stored in one `.db` file
-- **Header**: Database metadata (page size, page count, schema version)
-- **Schema Storage**: Table and index metadata
-- **Data Layout**: B-tree structured data pages
+#### 파일 형식
+- **단일 파일 데이터베이스**: 모든 데이터를 하나의 `.db` 파일에 저장
+- **헤더**: 데이터베이스 메타데이터 (페이지 크기, 페이지 수, 스키마 버전)
+- **스키마 저장**: 테이블 및 인덱스 메타데이터
+- **데이터 레이아웃**: B-tree 구조화된 데이터 페이지
 
-#### Buffer Management
-- **Cache Size**: Configurable (default: 100 pages in memory)
-- **Eviction Policy**: LRU (Least Recently Used)
-- **Write Strategy**: Write-through or periodic flush
+#### 버퍼 관리
+- **캐시 크기**: 구성 가능 (기본값: 메모리 내 100 페이지)
+- **제거 정책**: LRU (Least Recently Used)
+- **쓰기 전략**: Write-through 또는 주기적 플러시
 
-### 3.2 Query Parser & Executor
+### 3.2 쿼리 파서 및 실행기
 
-#### SQL Parser
-- **Tokenization**: Lexical analysis of SQL statements
-- **Parsing**: Recursive descent or similar parsing technique
-- **AST Generation**: Abstract Syntax Tree for query representation
-- **Error Handling**: Syntax error detection and reporting
+#### SQL 파서
+- **토큰화**: SQL 문의 어휘 분석
+- **파싱**: 재귀 하강 또는 유사한 파싱 기법
+- **AST 생성**: 쿼리 표현을 위한 추상 구문 트리
+- **오류 처리**: 구문 오류 감지 및 보고
 
-#### Query Planner
-- **Table Access**: Sequential scan or index scan
-- **Index Selection**: Choose appropriate index for WHERE clauses
-- **Join Strategy**: Nested loop join implementation
-- **Cost Estimation**: Basic cost model for plan selection
+#### 쿼리 플래너
+- **테이블 접근**: 순차 스캔 또는 인덱스 스캔
+- **인덱스 선택**: WHERE 절에 적합한 인덱스 선택
+- **조인 전략**: 중첩 루프 조인 구현
+- **비용 추정**: 계획 선택을 위한 기본 비용 모델
 
-#### Query Executor
-- **Execution Engine**: Interpret query plan and produce results
-- **Result Set**: Return rows matching query criteria
-- **Memory Management**: Efficient handling of intermediate results
+#### 쿼리 실행기
+- **실행 엔진**: 쿼리 계획 해석 및 결과 생성
+- **결과 집합**: 쿼리 기준에 맞는 행 반환
+- **메모리 관리**: 중간 결과의 효율적 처리
 
-### 3.3 Command-Line Interface (CLI/REPL)
+### 3.3 명령줄 인터페이스 (CLI/REPL)
 
-#### Interactive Mode
+#### 대화형 모드
 ```
 mojodb> CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
 Table created successfully.
@@ -200,355 +200,355 @@ id | name
 1 row returned.
 ```
 
-#### Features
+#### 기능
 - Read-Eval-Print Loop (REPL)
-- Multi-line statement support
-- Command history
-- Meta-commands (`.tables`, `.schema`, `.exit`)
+- 여러 줄 구문 지원
+- 명령 히스토리
+- 메타 명령 (`.tables`, `.schema`, `.exit`)
 
-#### File Mode
+#### 파일 모드
 ```bash
 ./mojodb database.db < script.sql
 ```
-- Execute SQL from file
-- Batch processing support
+- 파일에서 SQL 실행
+- 배치 처리 지원
 
 ---
 
-## 4. Non-Functional Requirements
+## 4. 비기능 요구사항
 
-### 4.1 Performance
-- **Scalability**: Handle tables with at least 10,000 rows efficiently
-- **Query Speed**: Simple SELECT queries return in < 100ms for small tables
-- **Index Performance**: Indexed queries should be noticeably faster than full scans
+### 4.1 성능
+- **확장성**: 최소 10,000개 행의 테이블을 효율적으로 처리
+- **쿼리 속도**: 작은 테이블에 대한 간단한 SELECT 쿼리가 100ms 미만으로 반환
+- **인덱스 성능**: 인덱스 쿼리가 전체 스캔보다 눈에 띄게 빨라야 함
 
-### 4.2 Reliability
-- **Data Integrity**: Ensure data is correctly written to disk
-- **Graceful Shutdown**: Flush buffers on clean exit
-- **Error Recovery**: Handle disk I/O errors gracefully
+### 4.2 신뢰성
+- **데이터 무결성**: 데이터가 디스크에 올바르게 기록되도록 보장
+- **정상 종료**: 깔끔한 종료 시 버퍼 플러시
+- **오류 복구**: 디스크 I/O 오류를 우아하게 처리
 
-### 4.3 Portability
-- **Operating System**: Compile and run on Linux/Unix systems
-- **Compiler**: Standard C99 or C11
-- **Dependencies**: Minimal external dependencies (standard C library only)
+### 4.3 이식성
+- **운영체제**: Linux/Unix 시스템에서 컴파일 및 실행
+- **컴파일러**: 표준 C99 또는 C11
+- **종속성**: 최소한의 외부 종속성 (표준 C 라이브러리만)
 
-### 4.4 Code Quality
-- **Documentation**: Clear comments explaining algorithms and data structures
-- **Modularity**: Clean separation of concerns (parser, executor, storage)
-- **Readability**: Consistent coding style, meaningful variable names
-- **Testing**: Unit tests for core components
+### 4.4 코드 품질
+- **문서화**: 알고리즘 및 자료구조를 설명하는 명확한 주석
+- **모듈성**: 관심사의 명확한 분리 (파서, 실행기, 스토리지)
+- **가독성**: 일관된 코딩 스타일, 의미 있는 변수명
+- **테스트**: 핵심 구성요소에 대한 단위 테스트
 
 ---
 
-## 5. System Architecture
+## 5. 시스템 아키텍처
 
-### 5.1 Component Diagram
+### 5.1 컴포넌트 다이어그램
 
 ```
 ┌─────────────────────────────────────────────────────┐
-│                   CLI/REPL Layer                    │
-│  - User input handling                              │
-│  - Result formatting and display                    │
+│                   CLI/REPL 계층                     │
+│  - 사용자 입력 처리                                  │
+│  - 결과 포맷팅 및 표시                               │
 └─────────────────┬───────────────────────────────────┘
                   │
 ┌─────────────────▼───────────────────────────────────┐
-│                  SQL Parser Layer                   │
-│  - Tokenizer (Lexer)                                │
-│  - Parser (Syntax Analysis)                         │
-│  - AST Generator                                    │
+│                  SQL 파서 계층                      │
+│  - 토크나이저 (어휘 분석기)                          │
+│  - 파서 (구문 분석)                                  │
+│  - AST 생성기                                       │
 └─────────────────┬───────────────────────────────────┘
                   │
 ┌─────────────────▼───────────────────────────────────┐
-│               Query Executor Layer                  │
-│  - Query Planner                                    │
-│  - Execution Engine                                 │
-│  - Result Set Builder                               │
+│                쿼리 실행기 계층                      │
+│  - 쿼리 플래너                                       │
+│  - 실행 엔진                                         │
+│  - 결과 집합 빌더                                    │
 └─────────────────┬───────────────────────────────────┘
                   │
 ┌─────────────────▼───────────────────────────────────┐
-│                Index Manager Layer                  │
-│  - Index creation and deletion                      │
-│  - Index lookup and traversal                       │
-│  - Query optimization                               │
+│               인덱스 관리자 계층                     │
+│  - 인덱스 생성 및 삭제                               │
+│  - 인덱스 조회 및 순회                               │
+│  - 쿼리 최적화                                       │
 └─────────────────┬───────────────────────────────────┘
                   │
 ┌─────────────────▼───────────────────────────────────┐
-│               B-tree Engine Layer                   │
-│  - B-tree operations (insert, search, delete)       │
-│  - Node management and balancing                    │
-│  - Cursor abstraction                               │
+│                B-tree 엔진 계층                     │
+│  - B-tree 연산 (삽입, 검색, 삭제)                    │
+│  - 노드 관리 및 균형 조정                            │
+│  - 커서 추상화                                       │
 └─────────────────┬───────────────────────────────────┘
                   │
 ┌─────────────────▼───────────────────────────────────┐
-│                  Pager Layer                        │
-│  - Page I/O (read/write)                            │
-│  - Buffer pool management                           │
-│  - Free page tracking                               │
+│                   페이저 계층                        │
+│  - 페이지 I/O (읽기/쓰기)                            │
+│  - 버퍼 풀 관리                                      │
+│  - 빈 페이지 추적                                    │
 └─────────────────────────────────────────────────────┘
 ```
 
-### 5.2 Data Flow
+### 5.2 데이터 흐름
 
-1. **Query Input**: User enters SQL statement via CLI
-2. **Parsing**: Parser converts SQL to AST
-3. **Planning**: Query planner creates execution plan
-4. **Execution**: Executor processes plan using storage engine
-5. **Storage Access**: B-tree engine retrieves/modifies data via pager
-6. **I/O**: Pager reads/writes pages from/to disk
-7. **Result Return**: Results propagate back up to CLI for display
-
----
-
-## 6. Implementation Phases
-
-### Phase 1: Foundation - Pager and B-tree Storage Engine
-**Goal**: Build the storage layer
-
-**Deliverables**:
-- Page structure and serialization
-- File I/O operations
-- B-tree implementation (insert, search)
-- Basic buffer pool
-
-**Success Criteria**:
-- Can store and retrieve data using B-tree
-- Persist data to disk file
+1. **쿼리 입력**: 사용자가 CLI를 통해 SQL 문 입력
+2. **파싱**: 파서가 SQL을 AST로 변환
+3. **계획**: 쿼리 플래너가 실행 계획 생성
+4. **실행**: 실행기가 스토리지 엔진을 사용하여 계획 처리
+5. **스토리지 접근**: B-tree 엔진이 페이저를 통해 데이터 검색/수정
+6. **I/O**: 페이저가 디스크에서 페이지 읽기/쓰기
+7. **결과 반환**: 결과가 CLI로 전파되어 표시
 
 ---
 
-### Phase 2: Basic SQL - Parser and CRUD
-**Goal**: Enable basic database operations
+## 6. 구현 단계
 
-**Deliverables**:
-- SQL tokenizer and parser
-- CREATE TABLE, INSERT, SELECT implementations
-- Simple REPL interface
+### 1단계: 기초 - 페이저 및 B-tree 스토리지 엔진
+**목표**: 스토리지 계층 구축
 
-**Success Criteria**:
-- Can create tables and insert data
-- Can retrieve data with simple SELECT
+**산출물**:
+- 페이지 구조 및 직렬화
+- 파일 I/O 연산
+- B-tree 구현 (삽입, 검색)
+- 기본 버퍼 풀
 
----
-
-### Phase 3: Query Filtering - WHERE Clause
-**Goal**: Add conditional query support
-
-**Deliverables**:
-- WHERE clause parsing
-- Comparison operator evaluation
-- Logical operators (AND, OR)
-- DELETE and UPDATE with WHERE
-
-**Success Criteria**:
-- Can filter query results
-- Can conditionally update/delete rows
+**성공 기준**:
+- B-tree를 사용하여 데이터 저장 및 검색 가능
+- 디스크 파일에 데이터 영속화
 
 ---
 
-### Phase 4: Performance - Index Support
-**Goal**: Optimize query performance
+### 2단계: 기본 SQL - 파서 및 CRUD
+**목표**: 기본 데이터베이스 연산 활성화
 
-**Deliverables**:
+**산출물**:
+- SQL 토크나이저 및 파서
+- CREATE TABLE, INSERT, SELECT 구현
+- 간단한 REPL 인터페이스
+
+**성공 기준**:
+- 테이블 생성 및 데이터 삽입 가능
+- 간단한 SELECT로 데이터 검색 가능
+
+---
+
+### 3단계: 쿼리 필터링 - WHERE 절
+**목표**: 조건부 쿼리 지원 추가
+
+**산출물**:
+- WHERE 절 파싱
+- 비교 연산자 평가
+- 논리 연산자 (AND, OR)
+- WHERE를 사용한 DELETE 및 UPDATE
+
+**성공 기준**:
+- 쿼리 결과 필터링 가능
+- 조건부 행 업데이트/삭제 가능
+
+---
+
+### 4단계: 성능 - 인덱스 지원
+**목표**: 쿼리 성능 최적화
+
+**산출물**:
 - CREATE INDEX / DROP INDEX
-- B-tree index implementation
-- Index-based query execution
-- Primary key auto-indexing
+- B-tree 인덱스 구현
+- 인덱스 기반 쿼리 실행
+- PRIMARY KEY 자동 인덱싱
 
-**Success Criteria**:
-- Indexed queries show performance improvement
-- Can create and use indexes
-
----
-
-### Phase 5: Relations - JOIN Implementation
-**Goal**: Support multi-table queries
-
-**Deliverables**:
-- INNER JOIN parsing
-- Nested loop join algorithm
-- Multi-table query execution
-
-**Success Criteria**:
-- Can join two tables
-- Results correctly match join conditions
+**성공 기준**:
+- 인덱스 쿼리가 성능 향상 표시
+- 인덱스 생성 및 사용 가능
 
 ---
 
-### Phase 6: Polish - Testing and Documentation
-**Goal**: Prepare for submission
+### 5단계: 관계 - JOIN 구현
+**목표**: 다중 테이블 쿼리 지원
 
-**Deliverables**:
-- Comprehensive test suite
-- User documentation / README
-- Code documentation
-- Performance benchmarks
+**산출물**:
+- INNER JOIN 파싱
+- 중첩 루프 조인 알고리즘
+- 다중 테이블 쿼리 실행
 
-**Success Criteria**:
-- All tests pass
-- Code is well-documented
-- Project ready for presentation
+**성공 기준**:
+- 두 테이블 조인 가능
+- 결과가 조인 조건과 올바르게 일치
 
 ---
 
-## 7. Explicitly Out of Scope
+### 6단계: 마무리 - 테스트 및 문서화
+**목표**: 제출 준비
 
-The following features are **not** included in MojoDB v0.1 to maintain focus on core DBMS concepts:
+**산출물**:
+- 포괄적인 테스트 스위트
+- 사용자 문서 / README
+- 코드 문서화
+- 성능 벤치마크
 
-### 7.1 Advanced Transaction Management
-- ACID guarantees
-- Multi-version concurrency control (MVCC)
-- Transaction rollback
+**성공 기준**:
+- 모든 테스트 통과
+- 코드가 잘 문서화됨
+- 프로젝트 발표 준비 완료
+
+---
+
+## 7. 명시적으로 범위에서 제외된 항목
+
+다음 기능은 핵심 DBMS 개념에 집중하기 위해 MojoDB v0.1에 **포함되지 않습니다**:
+
+### 7.1 고급 트랜잭션 관리
+- ACID 보장
+- 다중 버전 동시성 제어 (MVCC)
+- 트랜잭션 롤백
 - Write-ahead logging (WAL)
 
-### 7.2 Advanced SQL Features
-- Subqueries
+### 7.2 고급 SQL 기능
+- 서브쿼리
 - OUTER JOIN, LEFT/RIGHT JOIN
-- Aggregate functions (COUNT, SUM, AVG, etc.)
-- GROUP BY and HAVING clauses
-- ORDER BY and LIMIT
-- Views
-- Triggers
-- Stored procedures
+- 집계 함수 (COUNT, SUM, AVG 등)
+- GROUP BY 및 HAVING 절
+- ORDER BY 및 LIMIT
+- 뷰
+- 트리거
+- 저장 프로시저
 
-### 7.3 Advanced Data Types
+### 7.3 고급 데이터 타입
 - REAL / FLOAT / DOUBLE
 - BLOB
 - DATE / DATETIME / TIMESTAMP
 - BOOLEAN
-- NULL handling (may add basic support)
+- NULL 처리 (기본 지원 추가 가능)
 
-### 7.4 Multi-User Features
-- Concurrency control
-- Row-level locking
-- Multi-user access
-- Client-server architecture
-- Network protocol
+### 7.4 다중 사용자 기능
+- 동시성 제어
+- 행 수준 잠금
+- 다중 사용자 접근
+- 클라이언트-서버 아키텍처
+- 네트워크 프로토콜
 
-### 7.5 Advanced Optimizations
-- Query optimization (beyond basic index usage)
-- Statistics collection
-- Adaptive query execution
-- Join ordering optimization
-
----
-
-## 8. Success Metrics
-
-### 8.1 Functional Completeness
-- [ ] All DDL operations work correctly
-- [ ] All DML operations work correctly
-- [ ] WHERE clause supports all specified operators
-- [ ] INNER JOIN works for two-table queries
-- [ ] Indexes improve query performance measurably
-
-### 8.2 Quality Metrics
-- [ ] Code compiles without warnings
-- [ ] No memory leaks (verified with valgrind)
-- [ ] Handles edge cases gracefully
-- [ ] Clear error messages for invalid SQL
-
-### 8.3 Performance Targets
-- [ ] 10,000 row table: INSERT performance acceptable
-- [ ] Index scan vs table scan shows clear speedup
-- [ ] Database file size is reasonable (not excessive overhead)
-
-### 8.4 Documentation
-- [ ] README with build and usage instructions
-- [ ] Architecture documentation
-- [ ] Code comments explain complex algorithms
-- [ ] Example SQL scripts demonstrating features
+### 7.5 고급 최적화
+- 쿼리 최적화 (기본 인덱스 사용 이상)
+- 통계 수집
+- 적응형 쿼리 실행
+- 조인 순서 최적화
 
 ---
 
-## 9. Risks and Mitigations
+## 8. 성공 지표
 
-### 9.1 Risk: B-tree Implementation Complexity
-**Mitigation**: Start with simple fixed-order B-tree, add complexity incrementally, use existing resources and algorithms from textbooks
+### 8.1 기능 완성도
+- [ ] 모든 DDL 연산이 올바르게 작동
+- [ ] 모든 DML 연산이 올바르게 작동
+- [ ] WHERE 절이 지정된 모든 연산자 지원
+- [ ] INNER JOIN이 두 테이블 쿼리에 대해 작동
+- [ ] 인덱스가 쿼리 성능을 측정 가능하게 향상
 
-### 9.2 Risk: SQL Parser Complexity
-**Mitigation**: Support limited SQL syntax, use recursive descent parsing, reference existing parsers for guidance
+### 8.2 품질 지표
+- [ ] 경고 없이 코드 컴파일
+- [ ] 메모리 누수 없음 (valgrind로 확인)
+- [ ] 엣지 케이스를 우아하게 처리
+- [ ] 잘못된 SQL에 대한 명확한 오류 메시지
 
-### 9.3 Risk: Time Constraints
-**Mitigation**: Phased implementation allows for partial completion, core features (Phases 1-3) prioritized, JOIN and indexes can be added if time permits
+### 8.3 성능 목표
+- [ ] 10,000행 테이블: INSERT 성능이 허용 가능
+- [ ] 인덱스 스캔 대 테이블 스캔이 명확한 속도 향상 표시
+- [ ] 데이터베이스 파일 크기가 합리적 (과도한 오버헤드 없음)
 
-### 9.4 Risk: Data Corruption
-**Mitigation**: Implement careful buffer management, add integrity checks, test with various workloads
+### 8.4 문서화
+- [ ] 빌드 및 사용 지침이 포함된 README
+- [ ] 아키텍처 문서
+- [ ] 복잡한 알고리즘을 설명하는 코드 주석
+- [ ] 기능을 보여주는 예제 SQL 스크립트
 
 ---
 
-## 10. References and Resources
+## 9. 위험 및 완화 방안
 
-### Database Theory
+### 9.1 위험: B-tree 구현 복잡성
+**완화 방안**: 간단한 고정 차수 B-tree로 시작, 점진적으로 복잡성 추가, 교과서의 기존 리소스 및 알고리즘 사용
+
+### 9.2 위험: SQL 파서 복잡성
+**완화 방안**: 제한된 SQL 구문 지원, 재귀 하강 파싱 사용, 지침을 위한 기존 파서 참조
+
+### 9.3 위험: 시간 제약
+**완화 방안**: 단계별 구현으로 부분 완성 가능, 핵심 기능 (1~3단계) 우선순위 지정, 시간이 허락하면 JOIN 및 인덱스 추가
+
+### 9.4 위험: 데이터 손상
+**완화 방안**: 신중한 버퍼 관리 구현, 무결성 검사 추가, 다양한 워크로드로 테스트
+
+---
+
+## 10. 참고 자료 및 리소스
+
+### 데이터베이스 이론
 - "Database System Concepts" by Silberschatz, Korth, and Sudarshan
 - "Database Management Systems" by Ramakrishnan and Gehrke
 
-### B-tree Implementation
-- "Introduction to Algorithms" by CLRS (Chapter on B-trees)
-- SQLite B-tree documentation
+### B-tree 구현
+- "Introduction to Algorithms" by CLRS (B-tree 장)
+- SQLite B-tree 문서
 
-### SQL Parsing
-- Recursive descent parsing tutorials
-- Compiler construction resources (Dragon Book)
+### SQL 파싱
+- 재귀 하강 파싱 튜토리얼
+- 컴파일러 구성 리소스 (Dragon Book)
 
-### SQLite Architecture
-- SQLite official architecture documentation
-- "Let's Build a Simple Database" tutorial series
+### SQLite 아키텍처
+- SQLite 공식 아키텍처 문서
+- "Let's Build a Simple Database" 튜토리얼 시리즈
 
 ---
 
-## Appendix A: Example Usage
+## 부록 A: 사용 예제
 
 ```sql
--- Create a users table
+-- 사용자 테이블 생성
 CREATE TABLE users (
     id INTEGER PRIMARY KEY,
     name TEXT,
     age INTEGER
 );
 
--- Create an index on age
+-- age에 인덱스 생성
 CREATE INDEX idx_age ON users(age);
 
--- Insert some data
+-- 데이터 삽입
 INSERT INTO users VALUES (1, 'Alice', 25);
 INSERT INTO users VALUES (2, 'Bob', 30);
 INSERT INTO users VALUES (3, 'Charlie', 25);
 
--- Query with WHERE clause
+-- WHERE 절이 있는 쿼리
 SELECT * FROM users WHERE age = 25;
 
--- Create another table
+-- 다른 테이블 생성
 CREATE TABLE orders (
     order_id INTEGER PRIMARY KEY,
     user_id INTEGER,
     amount INTEGER
 );
 
--- Insert orders
+-- 주문 삽입
 INSERT INTO orders VALUES (101, 1, 50);
 INSERT INTO orders VALUES (102, 2, 75);
 
--- JOIN query
+-- JOIN 쿼리
 SELECT users.name, orders.amount
 FROM users
 INNER JOIN orders ON users.id = orders.user_id;
 
--- Update data
+-- 데이터 업데이트
 UPDATE users SET age = 26 WHERE name = 'Alice';
 
--- Delete data
+-- 데이터 삭제
 DELETE FROM orders WHERE amount < 60;
 
--- Show all tables
+-- 모든 테이블 표시
 .tables
 
--- Show table schema
+-- 테이블 스키마 표시
 .schema users
 
--- Exit
+-- 종료
 .exit
 ```
 
 ---
 
-**End of PRD**
+**PRD 끝**
