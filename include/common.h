@@ -13,12 +13,6 @@
  */
 
 /* ============================================================
- * Page Constants
- * ============================================================ */
-
-#define PAGE_SIZE 4096  /* Fixed page size in bytes (4KB) */
-
-/* ============================================================
  * Data Types
  * ============================================================ */
 
@@ -27,8 +21,8 @@ typedef enum {
     TYPE_TEXT      /* Variable-length UTF-8 string (max 4KB) */
 } DataType;
 
-/* Maximum length for TEXT values */
-#define MAX_TEXT_LENGTH PAGE_SIZE
+/* Maximum length for TEXT values (4KB) */
+#define MAX_TEXT_LENGTH 4096
 
 /* ============================================================
  * Status Codes
@@ -47,18 +41,6 @@ typedef enum {
 } Status;
 
 /* ============================================================
- * Page Types
- * ============================================================ */
-
-typedef enum {
-    PAGE_TYPE_METADATA,       /* Database metadata (page 0) */
-    PAGE_TYPE_TABLE_LEAF,     /* B-tree leaf node for table data */
-    PAGE_TYPE_TABLE_INTERNAL, /* B-tree internal node for table */
-    PAGE_TYPE_INDEX_LEAF,     /* B-tree leaf node for index */
-    PAGE_TYPE_INDEX_INTERNAL  /* B-tree internal node for index */
-} PageType;
-
-/* ============================================================
  * Type Aliases for Clarity
  * ============================================================ */
 
@@ -71,12 +53,6 @@ typedef int8_t   i8;
 typedef int16_t  i16;
 typedef int32_t  i32;
 typedef int64_t  i64;
-
-/* Page number type */
-typedef u32 page_num_t;
-
-/* Invalid page number marker */
-#define INVALID_PAGE_NUM ((page_num_t)-1)
 
 /* ============================================================
  * Database Constants
