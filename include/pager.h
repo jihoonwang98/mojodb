@@ -159,6 +159,21 @@ typedef union {
     } generic;
 
     MetadataPage metadata;                  /* Metadata page interpretation */
+
+    /* Table leaf page (B-tree leaf node) */
+    struct __attribute__((packed)) {
+        PageHeader header;                  /* 8 bytes */
+        BTreeNodeHeader btree_header;       /* 6 bytes */
+        u8 cell_pointers[PAGE_SIZE - LEAF_NODE_HEADER_SIZE];
+    } table_leaf;
+
+    /* Table internal page (B-tree internal node) */
+    struct __attribute__((packed)) {
+        PageHeader header;                  /* 8 bytes */
+        BTreeNodeHeader btree_header;       /* 6 bytes */
+        InternalNodeHeader internal_header; /* 4 bytes */
+        u8 cell_pointers[PAGE_SIZE - INTERNAL_NODE_HEADER_TOTAL];
+    } table_internal;
 } Page;
 
 /* ============================================================
