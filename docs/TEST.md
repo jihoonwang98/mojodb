@@ -57,6 +57,30 @@ TEST_ASSERT_FALSE(condition);    /* condition이 거짓이어야 함 */
 TEST_ASSERT(condition);          /* TEST_ASSERT_TRUE와 동일 */
 ```
 
+### 정수 비교 (권장)
+
+```c
+/* 부호 있는 정수 */
+TEST_ASSERT_EQUAL_INT(expected, actual);      /* int 비교 */
+TEST_ASSERT_EQUAL_INT8(expected, actual);     /* int8_t 비교 */
+TEST_ASSERT_EQUAL_INT16(expected, actual);    /* int16_t 비교 */
+TEST_ASSERT_EQUAL_INT32(expected, actual);    /* int32_t 비교 */
+TEST_ASSERT_EQUAL_INT64(expected, actual);    /* int64_t 비교 */
+
+/* 부호 없는 정수 */
+TEST_ASSERT_EQUAL_UINT(expected, actual);     /* unsigned int 비교 */
+TEST_ASSERT_EQUAL_UINT8(expected, actual);    /* uint8_t 비교 */
+TEST_ASSERT_EQUAL_UINT16(expected, actual);   /* uint16_t 비교 */
+TEST_ASSERT_EQUAL_UINT32(expected, actual);   /* uint32_t 비교 */
+TEST_ASSERT_EQUAL_UINT64(expected, actual);   /* uint64_t 비교 */
+
+/* HEX 형식 */
+TEST_ASSERT_EQUAL_HEX8(expected, actual);     /* uint8_t hex 비교 */
+TEST_ASSERT_EQUAL_HEX16(expected, actual);    /* uint16_t hex 비교 */
+TEST_ASSERT_EQUAL_HEX32(expected, actual);    /* uint32_t hex 비교 */
+TEST_ASSERT_EQUAL_HEX64(expected, actual);    /* uint64_t hex 비교 */
+```
+
 ### 포인터 검증
 
 ```c
@@ -115,7 +139,21 @@ void tearDown(void) {
 
 ```c
 void test_page_header_size(void) {
+    /* TEST_ASSERT_TRUE 사용 */
     TEST_ASSERT_TRUE(sizeof(PageHeader) == 8);
+
+    /* 또는 TEST_ASSERT_EQUAL_UINT 사용 (권장) */
+    TEST_ASSERT_EQUAL_UINT(8, sizeof(PageHeader));
+}
+```
+
+### 상수 검증
+
+```c
+void test_page_constants(void) {
+    /* 정수 비교는 TEST_ASSERT_EQUAL_INT 권장 */
+    TEST_ASSERT_EQUAL_INT(4096, PAGE_SIZE);
+    TEST_ASSERT_EQUAL_INT(14, LEAF_NODE_HEADER_SIZE);
 }
 ```
 
@@ -126,7 +164,8 @@ void test_pager_open_new_file(void) {
     Pager* pager = NULL;
     Status s = pager_open(TEST_DB_FILE, &pager);
 
-    TEST_ASSERT_TRUE(s == STATUS_SUCCESS);
+    /* enum 비교는 EQUAL_INT 사용 */
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
     TEST_ASSERT_NOT_NULL(pager);
 
     pager_close(pager);
@@ -292,9 +331,53 @@ void test_pager_open_invalid_path(void) {
 ### P1.4 완료
 - ✅ `test_pager_structures_defined`: 페이지 구조체 크기 검증
 - ✅ `test_page_constants`: 페이지 상수 검증
+- ✅ `test_assert_equal_macros`: TEST_ASSERT_EQUAL 매크로 검증
 
 ### P1.5 이후 (예정)
 - Pager 초기화 테스트
 - Pager 읽기/쓰기 테스트
 - 프리 페이지 관리 테스트
 - B-tree 노드 테스트
+
+---
+
+## 문제 해결
+
+### Unity 버전 확인
+
+MojoDB는 **최신 Unity (GitHub master)**를 사용합니다.
+
+```bash
+# Unity 버전 확인
+head -15 tests/unity/unity.h | grep VERSION
+```
+
+**중요**: Unity 구버전에는 `UnityAssertEqualIntNumber()`와 `UnityAssertEqualUintNumber()` 함수가 없을 수 있습니다. 이 경우 `TEST_ASSERT_EQUAL_INT/UINT` 매크로가 "undefined reference" 오류를 발생시킵니다.
+
+### 해결 방법
+
+최신 Unity 소스를 다운로드하세요:
+
+```bash
+cd tests/unity
+curl -sSL https://raw.githubusercontent.com/ThrowTheSwitch/Unity/master/src/unity.c -o unity.c
+curl -sSL https://raw.githubusercontent.com/ThrowTheSwitch/Unity/master/src/unity.h -o unity.h
+curl -sSL https://raw.githubusercontent.com/ThrowTheSwitch/Unity/master/src/unity_internals.h -o unity_internals.h
+```
+
+### 링크 오류 디버깅
+
+만약 assertion 함수에서 "undefined reference" 오류가 발생하면:
+
+1. **Unity 오브젝트 파일 확인**:
+```bash
+nm build/unity.o | grep UnityAssert
+```
+
+2. **함수가 없다면**: Unity 버전이 오래되었거나 불완전함
+3. **해결**: 위의 "해결 방법" 참조
+
+### 참고 자료
+
+- [Unity Getting Started Guide](https://github.com/ThrowTheSwitch/Unity/blob/master/docs/UnityGettingStartedGuide.md)
+- [Unity Configuration Guide](https://github.com/ThrowTheSwitch/Unity/blob/master/docs/UnityConfigurationGuide.md)
