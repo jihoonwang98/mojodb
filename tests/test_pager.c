@@ -29,46 +29,97 @@ void test_assert_equal_macros(void) {
     TEST_ASSERT_EQUAL_UINT(4, sizeof(InternalNodeHeader));
 }
 
-/* P1.5 구현 후 실제 테스트 예시 */
-#if 0  /* P1.5 완료 시 활성화 */
+/* ============================================================
+ * P1.5 Tests: Pager Initialization
+ * ============================================================ */
+
 void test_pager_open_new_file(void) {
     Pager* pager = NULL;
     Status s = pager_open(TEST_DB_FILE, &pager);
 
-    TEST_ASSERT_EQUAL(STATUS_SUCCESS, s);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
     TEST_ASSERT_NOT_NULL(pager);
-    TEST_ASSERT_EQUAL(1, pager_get_page_count(pager));
+    TEST_ASSERT_EQUAL_INT(1, pager->page_count);  /* metadata page만 존재 */
 
     pager_close(pager);
 }
 
 void test_pager_open_existing_file(void) {
+    /* 파일 생성 */
     Pager* pager1 = NULL;
     Status s = pager_open(TEST_DB_FILE, &pager1);
-    TEST_ASSERT_EQUAL(STATUS_SUCCESS, s);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
     pager_close(pager1);
 
     /* 기존 파일 재오픈 */
     Pager* pager2 = NULL;
     s = pager_open(TEST_DB_FILE, &pager2);
-    TEST_ASSERT_EQUAL(STATUS_SUCCESS, s);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
     TEST_ASSERT_NOT_NULL(pager2);
+    TEST_ASSERT_EQUAL_INT(1, pager2->page_count);
 
     pager_close(pager2);
 }
-#endif
+
+void test_pager_close_succeeds(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    Status s = pager_close(pager);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+}
+
+/* Error cases */
+void test_pager_open_null_filename(void) {
+    Pager* pager = NULL;
+    Status s = pager_open(NULL, &pager);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+    TEST_ASSERT_NULL(pager);
+}
+
+void test_pager_open_null_output_pointer(void) {
+    Status s = pager_open(TEST_DB_FILE, NULL);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+}
+
+void test_pager_close_null_pager(void) {
+    Status s = pager_close(NULL);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+}
+
+void test_pager_close_persists_metadata(void) {
+    /* 파일 생성 */
+    Pager* pager1 = NULL;
+    pager_open(TEST_DB_FILE, &pager1);
+    pager_close(pager1);
+
+    /* 재오픈하여 metadata 확인 */
+    Pager* pager2 = NULL;
+    pager_open(TEST_DB_FILE, &pager2);
+
+    TEST_ASSERT_EQUAL_INT(1, pager2->page_count);
+
+    pager_close(pager2);
+}
 
 int main(void) {
     UNITY_BEGIN();
 
-    /* 현재 실행 가능한 테스트 */
+    /* P1.4: Structure tests */
     RUN_TEST(test_pager_structures_defined);
     RUN_TEST(test_page_constants);
     RUN_TEST(test_assert_equal_macros);
 
-    /* P1.5 이후 활성화 */
-    /* RUN_TEST(test_pager_open_new_file); */
-    /* RUN_TEST(test_pager_open_existing_file); */
+    /* P1.5: Pager initialization tests */
+    RUN_TEST(test_pager_open_new_file);
+    RUN_TEST(test_pager_open_existing_file);
+    RUN_TEST(test_pager_close_succeeds);
+    RUN_TEST(test_pager_open_null_filename);
+    RUN_TEST(test_pager_open_null_output_pointer);
+    RUN_TEST(test_pager_close_null_pager);
+    RUN_TEST(test_pager_close_persists_metadata);
 
     return UNITY_END();
 }

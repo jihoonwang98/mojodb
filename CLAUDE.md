@@ -1,21 +1,10 @@
 - Language: C11
 - Compiler: GCC
 - Build System: Make
+- TDD
 
-# Commands
-
-## Build
-- `make` - Compile the project
-- `make clean` - Remove build artifacts
-- `make test` - Run all tests
-- `make valgrind` - Run tests with memory leak detection
-
-## Testing
-- Run specific test: `./build/test_pager`
-- Valgrind check: `valgrind --leak-check=full ./build/test_pager`
-
-## Current Phase
-- See tasks/phase1.md for detailed task breakdown
+## Workflow
+- TDD로 Task 구현 -> 구현한 Task에 대한 상세 설명을 /docs에 파일로 저장 -> Git Tag로 Task 표시
 
 ## Naming Conventions
 - Functions, Variables: snake_case
