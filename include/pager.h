@@ -4,6 +4,9 @@
 #include "common.h"
 #include <stdbool.h>
 
+/* Forward declaration for BufferPool */
+typedef struct BufferPool BufferPool;
+
 /*
  * MojoDB Pager Layer
  *
@@ -169,7 +172,7 @@ typedef struct {
     page_num_t page_count;       /* Total number of pages */
     page_num_t freelist_head;    /* First page in free list */
     page_num_t freelist_count;   /* Number of pages in free list */
-    /* Buffer pool will be added in P1.8 */
+    BufferPool* buffer_pool;     /* In-memory page cache (P1.8) */
 } Pager;
 
 /* ============================================================
@@ -228,6 +231,13 @@ Status pager_read_page(Pager* pager, page_num_t page_num, Page* page_out);
  * @return          STATUS_SUCCESS or error code
  */
 Status pager_write_page(Pager* pager, page_num_t page_num, const Page* page);
+
+/*
+ * Internal I/O functions (used by buffer pool)
+ * These perform direct disk I/O without buffering
+ */
+Status _pager_read_page_internal(Pager* pager, page_num_t page_num, Page* page_out);
+Status _pager_write_page_internal(Pager* pager, page_num_t page_num, const Page* page);
 
 /* ============================================================
  * Pager Functions (P1.7 - Free Page Management)

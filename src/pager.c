@@ -7,6 +7,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "pager.h"
+#include "buffer_pool.h"
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
@@ -105,6 +106,15 @@ Status pager_open(const char* filename, Pager** pager_out) {
         pager->freelist_count = metadata_page.metadata.freelist_count;
     }
 
+    /* Initialize buffer pool (P1.9) */
+    Status s = buffer_pool_init(pager, BUFFER_POOL_SIZE, &pager->buffer_pool);
+    if (s != STATUS_SUCCESS) {
+        close(pager->fd);
+        free(pager->filename);
+        free(pager);
+        return s;
+    }
+
     *pager_out = pager;
     return STATUS_SUCCESS;
 }
@@ -122,6 +132,14 @@ Status pager_close(Pager* pager) {
         return STATUS_INVALID_ARGUMENT;
     }
 
+    /* Destroy buffer pool (flushes dirty pages) (P1.9) */
+    if (pager->buffer_pool) {
+        Status s = buffer_pool_destroy(pager->buffer_pool);
+        if (s != STATUS_SUCCESS) {
+            /* Continue cleanup even if buffer pool destroy fails */
+        }
+    }
+
     /* Close file descriptor */
     if (pager->fd >= 0) {
         close(pager->fd);
@@ -137,17 +155,18 @@ Status pager_close(Pager* pager) {
 }
 
 /*
- * Read a page from disk
+ * Read a page from disk (internal - direct I/O)
  *
  * Reads a page at the specified page number from the database file.
  * Uses lseek() to position to the correct offset and read() for I/O.
+ * This function is used internally by buffer pool for cache misses.
  *
  * @param pager     Pager instance
  * @param page_num  Page number to read (0-indexed)
  * @param page_out  Output buffer for page data
  * @return          STATUS_SUCCESS or error code
  */
-Status pager_read_page(Pager* pager, page_num_t page_num, Page* page_out) {
+Status _pager_read_page_internal(Pager* pager, page_num_t page_num, Page* page_out) {
     /* Validate parameters */
     if (!pager || !page_out) {
         return STATUS_INVALID_ARGUMENT;
@@ -172,18 +191,48 @@ Status pager_read_page(Pager* pager, page_num_t page_num, Page* page_out) {
 }
 
 /*
- * Write a page to disk
+ * Read a page (public API - uses buffer pool)
+ *
+ * Reads a page through the buffer pool for caching benefits.
+ * If the page is cached, returns immediately. Otherwise loads from disk.
+ *
+ * @param pager     Pager instance
+ * @param page_num  Page number to read (0-indexed)
+ * @param page_out  Output buffer for page data
+ * @return          STATUS_SUCCESS or error code
+ */
+Status pager_read_page(Pager* pager, page_num_t page_num, Page* page_out) {
+    if (!pager || !page_out) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Get page from buffer pool */
+    Page* cached_page;
+    Status s = buffer_pool_get_page(pager->buffer_pool, page_num, &cached_page);
+    if (s != STATUS_SUCCESS) {
+        return s;
+    }
+
+    /* Copy to output buffer */
+    memcpy(page_out, cached_page, sizeof(Page));
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Write a page to disk (internal - direct I/O)
  *
  * Writes a page to the specified page number in the database file.
  * Uses lseek() to position to the correct offset and write() for I/O.
  * Extends the file if necessary when writing beyond current file size.
+ * This function is used internally by buffer pool for dirty page write-back.
  *
  * @param pager     Pager instance
  * @param page_num  Page number to write (0-indexed)
  * @param page      Page data to write
  * @return          STATUS_SUCCESS or error code
  */
-Status pager_write_page(Pager* pager, page_num_t page_num, const Page* page) {
+Status _pager_write_page_internal(Pager* pager, page_num_t page_num, const Page* page) {
     /* Validate parameters */
     if (!pager || !page) {
         return STATUS_INVALID_ARGUMENT;
@@ -229,6 +278,48 @@ Status pager_write_page(Pager* pager, page_num_t page_num, const Page* page) {
         if (write(pager->fd, &metadata_page, PAGE_SIZE) != PAGE_SIZE) {
             return STATUS_IO_ERROR;
         }
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Write a page (public API - uses buffer pool)
+ *
+ * Writes a page through the buffer pool with write-back caching.
+ * The page is marked as dirty and will be written to disk on eviction or flush.
+ * For new pages beyond current file size, writes directly to disk.
+ *
+ * @param pager     Pager instance
+ * @param page_num  Page number to write (0-indexed)
+ * @param page      Page data to write
+ * @return          STATUS_SUCCESS or error code
+ */
+Status pager_write_page(Pager* pager, page_num_t page_num, const Page* page) {
+    if (!pager || !page) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* If writing beyond current file, use direct I/O (page doesn't exist yet) */
+    if (page_num >= pager->page_count) {
+        return _pager_write_page_internal(pager, page_num, page);
+    }
+
+    /* Try to get page from buffer pool */
+    Page* cached_page;
+    Status s = buffer_pool_get_page(pager->buffer_pool, page_num, &cached_page);
+    if (s != STATUS_SUCCESS) {
+        /* If buffer pool fails (page not readable, pool full, etc.), use direct I/O */
+        return _pager_write_page_internal(pager, page_num, page);
+    }
+
+    /* Copy data to cached page */
+    memcpy(cached_page, page, sizeof(Page));
+
+    /* Mark as dirty */
+    s = buffer_pool_mark_dirty(pager->buffer_pool, page_num);
+    if (s != STATUS_SUCCESS) {
+        return s;
     }
 
     return STATUS_SUCCESS;

@@ -31,7 +31,7 @@ void test_buffer_pool_get_page_cache_miss(void) {
     Page write_page = {0};
     write_page.generic.header.page_type = PAGE_TYPE_TABLE_LEAF;
     write_page.generic.header.cell_count = 42;
-    pager_write_page(pager, 1, &write_page);
+    _pager_write_page_internal(pager, 1, &write_page);
 
     /* Create buffer pool */
     BufferPool* pool = NULL;
@@ -57,7 +57,7 @@ void test_buffer_pool_get_page_cache_hit(void) {
 
     Page write_page = {0};
     write_page.generic.header.cell_count = 99;
-    pager_write_page(pager, 1, &write_page);
+    _pager_write_page_internal(pager, 1, &write_page);
 
     BufferPool* pool = NULL;
     buffer_pool_init(pager, 10, &pool);
@@ -87,7 +87,7 @@ void test_buffer_pool_lru_eviction(void) {
     for (page_num_t i = 1; i <= 3; i++) {
         Page page = {0};
         page.generic.header.cell_count = i * 10;
-        pager_write_page(pager, i, &page);
+        _pager_write_page_internal(pager, i, &page);
     }
 
     /* Create small buffer pool (size = 2) */
@@ -119,7 +119,7 @@ void test_buffer_pool_mark_dirty(void) {
     pager_open(TEST_DB_FILE, &pager);
 
     Page write_page = {0};
-    pager_write_page(pager, 1, &write_page);
+    _pager_write_page_internal(pager, 1, &write_page);
 
     BufferPool* pool = NULL;
     buffer_pool_init(pager, 10, &pool);
@@ -144,7 +144,7 @@ void test_buffer_pool_flush_writes_dirty_pages(void) {
     pager_open(TEST_DB_FILE, &pager);
 
     Page write_page = {0};
-    pager_write_page(pager, 1, &write_page);
+    _pager_write_page_internal(pager, 1, &write_page);
 
     BufferPool* pool = NULL;
     buffer_pool_init(pager, 10, &pool);
@@ -176,7 +176,7 @@ void test_buffer_pool_dirty_page_written_on_eviction(void) {
     /* Write 3 pages */
     for (page_num_t i = 1; i <= 3; i++) {
         Page page = {0};
-        pager_write_page(pager, i, &page);
+        _pager_write_page_internal(pager, i, &page);
     }
 
     /* Small buffer pool (size = 2) */
@@ -215,7 +215,7 @@ void test_buffer_pool_pin_prevents_eviction(void) {
     for (page_num_t i = 1; i <= 3; i++) {
         Page page = {0};
         page.generic.header.cell_count = i * 100;
-        pager_write_page(pager, i, &page);
+        _pager_write_page_internal(pager, i, &page);
     }
 
     /* Buffer pool (size = 2) */

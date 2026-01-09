@@ -123,7 +123,7 @@ static BufferPoolEntry* find_victim(BufferPool* pool) {
 static Status evict_entry(BufferPool* pool, BufferPoolEntry* entry) {
     /* Write dirty page to disk */
     if (entry->is_dirty) {
-        Status s = pager_write_page(pool->pager, entry->page_num, &entry->page);
+        Status s = _pager_write_page_internal(pool->pager, entry->page_num, &entry->page);
         if (s != STATUS_SUCCESS) {
             return s;
         }
@@ -252,7 +252,7 @@ Status buffer_pool_get_page(BufferPool* pool, page_num_t page_num, Page** page_o
     }
 
     /* Load page from disk */
-    Status s = pager_read_page(pool->pager, page_num, &entry->page);
+    Status s = _pager_read_page_internal(pool->pager, page_num, &entry->page);
     if (s != STATUS_SUCCESS) {
         return s;
     }
@@ -299,7 +299,7 @@ Status buffer_pool_flush(BufferPool* pool) {
         BufferPoolEntry* entry = &pool->entries[i];
 
         if (entry->page_num != INVALID_PAGE_NUM && entry->is_dirty) {
-            Status s = pager_write_page(pool->pager, entry->page_num, &entry->page);
+            Status s = _pager_write_page_internal(pool->pager, entry->page_num, &entry->page);
             if (s != STATUS_SUCCESS) {
                 return s;
             }
@@ -324,7 +324,7 @@ Status buffer_pool_flush_page(BufferPool* pool, page_num_t page_num) {
     }
 
     if (entry->is_dirty) {
-        Status s = pager_write_page(pool->pager, entry->page_num, &entry->page);
+        Status s = _pager_write_page_internal(pool->pager, entry->page_num, &entry->page);
         if (s != STATUS_SUCCESS) {
             return s;
         }
