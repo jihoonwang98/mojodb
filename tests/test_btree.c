@@ -118,6 +118,186 @@ void test_btree_close_null_btree(void) {
     TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
 }
 
+/* ============================================================
+ * P1.12 Tests: B-tree Search Operation
+ * ============================================================ */
+
+/* Helper function to manually insert a cell into a leaf node */
+void insert_cell_into_leaf(Page* page, BTreeKey key, BTreeValue value) {
+    u16 cell_count = page->generic.header.cell_count;
+
+    /* Create the cell at the end of content area */
+    u16 cell_offset = page->generic.header.cell_content_offset - LEAF_CELL_SIZE;
+    LeafCell* cell = (LeafCell*)(page->raw + cell_offset);
+    cell->key = key;
+    cell->value = value;
+
+    /* Add cell pointer at the end of cell pointer array */
+    CellPointer* cell_ptr = (CellPointer*)(page->raw + LEAF_NODE_HEADER_SIZE + cell_count * CELL_POINTER_SIZE);
+    *cell_ptr = cell_offset;
+
+    /* Update header */
+    page->generic.header.cell_count++;
+    page->generic.header.cell_content_offset = cell_offset;
+}
+
+void test_btree_search_empty_tree(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Search in empty tree should return NOT_FOUND */
+    BTreeValue value;
+    Status s = btree_search(btree, 42, &value);
+    TEST_ASSERT_EQUAL_INT(STATUS_NOT_FOUND, s);
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_search_single_key(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Manually insert a cell into root */
+    Page page;
+    pager_read_page(pager, btree->root_page_num, &page);
+    insert_cell_into_leaf(&page, 42, 100);
+    pager_write_page(pager, btree->root_page_num, &page);
+
+    /* Search for the key */
+    BTreeValue value;
+    Status s = btree_search(btree, 42, &value);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    TEST_ASSERT_EQUAL_INT64(100, value);
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_search_multiple_keys_sorted(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Manually insert multiple cells (keys must be sorted) */
+    Page page;
+    pager_read_page(pager, btree->root_page_num, &page);
+    insert_cell_into_leaf(&page, 10, 100);
+    insert_cell_into_leaf(&page, 20, 200);
+    insert_cell_into_leaf(&page, 30, 300);
+    insert_cell_into_leaf(&page, 40, 400);
+    insert_cell_into_leaf(&page, 50, 500);
+    pager_write_page(pager, btree->root_page_num, &page);
+
+    /* Search for all keys */
+    BTreeValue value;
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, btree_search(btree, 10, &value));
+    TEST_ASSERT_EQUAL_INT64(100, value);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, btree_search(btree, 20, &value));
+    TEST_ASSERT_EQUAL_INT64(200, value);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, btree_search(btree, 30, &value));
+    TEST_ASSERT_EQUAL_INT64(300, value);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, btree_search(btree, 40, &value));
+    TEST_ASSERT_EQUAL_INT64(400, value);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, btree_search(btree, 50, &value));
+    TEST_ASSERT_EQUAL_INT64(500, value);
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_search_not_found(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Manually insert multiple cells */
+    Page page;
+    pager_read_page(pager, btree->root_page_num, &page);
+    insert_cell_into_leaf(&page, 10, 100);
+    insert_cell_into_leaf(&page, 20, 200);
+    insert_cell_into_leaf(&page, 30, 300);
+    pager_write_page(pager, btree->root_page_num, &page);
+
+    /* Search for non-existent keys */
+    BTreeValue value;
+
+    TEST_ASSERT_EQUAL_INT(STATUS_NOT_FOUND, btree_search(btree, 5, &value));
+    TEST_ASSERT_EQUAL_INT(STATUS_NOT_FOUND, btree_search(btree, 15, &value));
+    TEST_ASSERT_EQUAL_INT(STATUS_NOT_FOUND, btree_search(btree, 25, &value));
+    TEST_ASSERT_EQUAL_INT(STATUS_NOT_FOUND, btree_search(btree, 35, &value));
+    TEST_ASSERT_EQUAL_INT(STATUS_NOT_FOUND, btree_search(btree, 100, &value));
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_search_boundary_keys(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Test with extreme values */
+    Page page;
+    pager_read_page(pager, btree->root_page_num, &page);
+    insert_cell_into_leaf(&page, -1000, 1);
+    insert_cell_into_leaf(&page, 0, 2);
+    insert_cell_into_leaf(&page, 1000, 3);
+    pager_write_page(pager, btree->root_page_num, &page);
+
+    BTreeValue value;
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, btree_search(btree, -1000, &value));
+    TEST_ASSERT_EQUAL_INT64(1, value);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, btree_search(btree, 0, &value));
+    TEST_ASSERT_EQUAL_INT64(2, value);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, btree_search(btree, 1000, &value));
+    TEST_ASSERT_EQUAL_INT64(3, value);
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+/* Error cases */
+void test_btree_search_null_btree(void) {
+    BTreeValue value;
+    Status s = btree_search(NULL, 42, &value);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+}
+
+void test_btree_search_null_value_out(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    Status s = btree_search(btree, 42, NULL);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -131,6 +311,15 @@ int main(void) {
     RUN_TEST(test_btree_open_null_pager);
     RUN_TEST(test_btree_open_null_output);
     RUN_TEST(test_btree_close_null_btree);
+
+    /* P1.12: B-tree search tests */
+    RUN_TEST(test_btree_search_empty_tree);
+    RUN_TEST(test_btree_search_single_key);
+    RUN_TEST(test_btree_search_multiple_keys_sorted);
+    RUN_TEST(test_btree_search_not_found);
+    RUN_TEST(test_btree_search_boundary_keys);
+    RUN_TEST(test_btree_search_null_btree);
+    RUN_TEST(test_btree_search_null_value_out);
 
     return UNITY_END();
 }
