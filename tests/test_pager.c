@@ -104,6 +104,149 @@ void test_pager_close_persists_metadata(void) {
     pager_close(pager2);
 }
 
+/* ============================================================
+ * P1.6 Tests: Page Read/Write Operations
+ * ============================================================ */
+
+void test_pager_write_and_read_page(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    /* 새 페이지 작성 */
+    Page write_page = {0};
+    write_page.generic.header.page_type = PAGE_TYPE_TABLE_LEAF;
+    write_page.generic.header.cell_count = 42;
+
+    /* 페이지 1에 쓰기 */
+    Status s = pager_write_page(pager, 1, &write_page);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+
+    /* 페이지 1 읽기 */
+    Page read_page;
+    s = pager_read_page(pager, 1, &read_page);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+
+    /* 검증 */
+    TEST_ASSERT_EQUAL_INT(PAGE_TYPE_TABLE_LEAF, read_page.generic.header.page_type);
+    TEST_ASSERT_EQUAL_INT(42, read_page.generic.header.cell_count);
+
+    pager_close(pager);
+}
+
+void test_pager_read_metadata_page(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    /* Page 0 (metadata) 읽기 */
+    Page page;
+    Status s = pager_read_page(pager, 0, &page);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    TEST_ASSERT_EQUAL_INT(PAGE_TYPE_METADATA, page.metadata.header.page_type);
+    TEST_ASSERT_EQUAL_HEX32(MOJODB_MAGIC, page.metadata.magic);
+    TEST_ASSERT_EQUAL_INT(MOJODB_VERSION, page.metadata.version);
+    TEST_ASSERT_EQUAL_INT(PAGE_SIZE, page.metadata.page_size);
+
+    pager_close(pager);
+}
+
+void test_pager_write_multiple_pages(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    /* 여러 페이지 쓰기 */
+    for (page_num_t i = 1; i <= 5; i++) {
+        Page page = {0};
+        page.generic.header.page_type = PAGE_TYPE_TABLE_LEAF;
+        page.generic.header.cell_count = i * 10;
+
+        Status s = pager_write_page(pager, i, &page);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* 읽기 및 검증 */
+    for (page_num_t i = 1; i <= 5; i++) {
+        Page page;
+        Status s = pager_read_page(pager, i, &page);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+        TEST_ASSERT_EQUAL_INT(i * 10, page.generic.header.cell_count);
+    }
+
+    pager_close(pager);
+}
+
+void test_pager_read_write_persistence(void) {
+    /* 쓰기 */
+    Pager* pager1 = NULL;
+    pager_open(TEST_DB_FILE, &pager1);
+
+    Page write_page = {0};
+    write_page.generic.header.page_type = PAGE_TYPE_TABLE_INTERNAL;
+    write_page.generic.header.flags = PAGE_FLAG_DIRTY;
+    pager_write_page(pager1, 1, &write_page);
+    pager_close(pager1);
+
+    /* 재오픈 후 읽기 */
+    Pager* pager2 = NULL;
+    pager_open(TEST_DB_FILE, &pager2);
+
+    Page read_page;
+    Status s = pager_read_page(pager2, 1, &read_page);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    TEST_ASSERT_EQUAL_INT(PAGE_TYPE_TABLE_INTERNAL, read_page.generic.header.page_type);
+    TEST_ASSERT_EQUAL_INT(PAGE_FLAG_DIRTY, read_page.generic.header.flags);
+
+    pager_close(pager2);
+}
+
+/* Error cases */
+void test_pager_read_page_null_pager(void) {
+    Page page;
+    Status s = pager_read_page(NULL, 0, &page);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+}
+
+void test_pager_read_page_null_output(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    Status s = pager_read_page(pager, 0, NULL);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+
+    pager_close(pager);
+}
+
+void test_pager_write_page_null_pager(void) {
+    Page page = {0};
+    Status s = pager_write_page(NULL, 0, &page);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+}
+
+void test_pager_write_page_null_page(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    Status s = pager_write_page(pager, 0, NULL);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+
+    pager_close(pager);
+}
+
+void test_pager_read_beyond_file(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    /* 파일에 존재하지 않는 페이지 읽기 시도 */
+    Page page;
+    Status s = pager_read_page(pager, 100, &page);
+
+    /* EOF를 만나면 IO_ERROR 반환 */
+    TEST_ASSERT_EQUAL_INT(STATUS_IO_ERROR, s);
+
+    pager_close(pager);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -120,6 +263,17 @@ int main(void) {
     RUN_TEST(test_pager_open_null_output_pointer);
     RUN_TEST(test_pager_close_null_pager);
     RUN_TEST(test_pager_close_persists_metadata);
+
+    /* P1.6: Page read/write tests */
+    RUN_TEST(test_pager_write_and_read_page);
+    RUN_TEST(test_pager_read_metadata_page);
+    RUN_TEST(test_pager_write_multiple_pages);
+    RUN_TEST(test_pager_read_write_persistence);
+    RUN_TEST(test_pager_read_page_null_pager);
+    RUN_TEST(test_pager_read_page_null_output);
+    RUN_TEST(test_pager_write_page_null_pager);
+    RUN_TEST(test_pager_write_page_null_page);
+    RUN_TEST(test_pager_read_beyond_file);
 
     return UNITY_END();
 }

@@ -135,3 +135,101 @@ Status pager_close(Pager* pager) {
 
     return STATUS_SUCCESS;
 }
+
+/*
+ * Read a page from disk
+ *
+ * Reads a page at the specified page number from the database file.
+ * Uses lseek() to position to the correct offset and read() for I/O.
+ *
+ * @param pager     Pager instance
+ * @param page_num  Page number to read (0-indexed)
+ * @param page_out  Output buffer for page data
+ * @return          STATUS_SUCCESS or error code
+ */
+Status pager_read_page(Pager* pager, page_num_t page_num, Page* page_out) {
+    /* Validate parameters */
+    if (!pager || !page_out) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Calculate file offset */
+    off_t offset = (off_t)page_num * PAGE_SIZE;
+
+    /* Seek to page position */
+    if (lseek(pager->fd, offset, SEEK_SET) != offset) {
+        return STATUS_IO_ERROR;
+    }
+
+    /* Read page data */
+    ssize_t bytes_read = read(pager->fd, page_out, PAGE_SIZE);
+    if (bytes_read != PAGE_SIZE) {
+        /* EOF or partial read */
+        return STATUS_IO_ERROR;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Write a page to disk
+ *
+ * Writes a page to the specified page number in the database file.
+ * Uses lseek() to position to the correct offset and write() for I/O.
+ * Extends the file if necessary when writing beyond current file size.
+ *
+ * @param pager     Pager instance
+ * @param page_num  Page number to write (0-indexed)
+ * @param page      Page data to write
+ * @return          STATUS_SUCCESS or error code
+ */
+Status pager_write_page(Pager* pager, page_num_t page_num, const Page* page) {
+    /* Validate parameters */
+    if (!pager || !page) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Calculate file offset */
+    off_t offset = (off_t)page_num * PAGE_SIZE;
+
+    /* Seek to page position */
+    if (lseek(pager->fd, offset, SEEK_SET) != offset) {
+        return STATUS_IO_ERROR;
+    }
+
+    /* Write page data */
+    ssize_t bytes_written = write(pager->fd, page, PAGE_SIZE);
+    if (bytes_written != PAGE_SIZE) {
+        return STATUS_IO_ERROR;
+    }
+
+    /* Update page count if necessary */
+    page_num_t new_page_count = page_num + 1;
+    if (new_page_count > pager->page_count) {
+        pager->page_count = new_page_count;
+
+        /* Update metadata page with new page_count */
+        Page metadata_page;
+
+        /* Read current metadata */
+        if (lseek(pager->fd, 0, SEEK_SET) != 0) {
+            return STATUS_IO_ERROR;
+        }
+        if (read(pager->fd, &metadata_page, PAGE_SIZE) != PAGE_SIZE) {
+            return STATUS_IO_ERROR;
+        }
+
+        /* Update page_count */
+        metadata_page.metadata.page_count = pager->page_count;
+
+        /* Write back metadata */
+        if (lseek(pager->fd, 0, SEEK_SET) != 0) {
+            return STATUS_IO_ERROR;
+        }
+        if (write(pager->fd, &metadata_page, PAGE_SIZE) != PAGE_SIZE) {
+            return STATUS_IO_ERROR;
+        }
+    }
+
+    return STATUS_SUCCESS;
+}
