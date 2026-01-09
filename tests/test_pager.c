@@ -17,6 +17,18 @@ void test_page_constants(void) {
     TEST_ASSERT_TRUE(INTERNAL_NODE_HEADER_TOTAL == 18);
 }
 
+void test_assert_equal_macros(void) {
+    /* TEST_ASSERT_EQUAL_INT 테스트 */
+    TEST_ASSERT_EQUAL_INT(4096, PAGE_SIZE);
+    TEST_ASSERT_EQUAL_INT(14, LEAF_NODE_HEADER_SIZE);
+    TEST_ASSERT_EQUAL_INT(18, INTERNAL_NODE_HEADER_TOTAL);
+
+    /* TEST_ASSERT_EQUAL_UINT 테스트 */
+    TEST_ASSERT_EQUAL_UINT(8, sizeof(PageHeader));
+    TEST_ASSERT_EQUAL_UINT(6, sizeof(BTreeNodeHeader));
+    TEST_ASSERT_EQUAL_UINT(4, sizeof(InternalNodeHeader));
+}
+
 /* P1.5 구현 후 실제 테스트 예시 */
 #if 0  /* P1.5 완료 시 활성화 */
 void test_pager_open_new_file(void) {
@@ -52,6 +64,7 @@ int main(void) {
     /* 현재 실행 가능한 테스트 */
     RUN_TEST(test_pager_structures_defined);
     RUN_TEST(test_page_constants);
+    RUN_TEST(test_assert_equal_macros);
 
     /* P1.5 이후 활성화 */
     /* RUN_TEST(test_pager_open_new_file); */
