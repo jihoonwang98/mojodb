@@ -247,6 +247,187 @@ void test_pager_read_beyond_file(void) {
     pager_close(pager);
 }
 
+/* ============================================================
+ * P1.7 Tests: Free Page Management
+ * ============================================================ */
+
+void test_pager_allocate_page_sequential(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    /* 초기 page_count = 1 (metadata only) */
+    TEST_ASSERT_EQUAL_INT(1, pager_get_page_count(pager));
+
+    /* 페이지 할당 - 순차적으로 증가 */
+    page_num_t page1, page2, page3;
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, pager_allocate_page(pager, &page1));
+    TEST_ASSERT_EQUAL_INT(1, page1);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, pager_allocate_page(pager, &page2));
+    TEST_ASSERT_EQUAL_INT(2, page2);
+
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, pager_allocate_page(pager, &page3));
+    TEST_ASSERT_EQUAL_INT(3, page3);
+
+    /* page_count 확인 */
+    TEST_ASSERT_EQUAL_INT(4, pager_get_page_count(pager));
+
+    pager_close(pager);
+}
+
+void test_pager_free_page_adds_to_freelist(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    /* 페이지 할당 */
+    page_num_t page1, page2;
+    pager_allocate_page(pager, &page1);
+    pager_allocate_page(pager, &page2);
+
+    /* page1을 free */
+    Status s = pager_free_page(pager, page1);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+
+    /* freelist_count 확인 */
+    TEST_ASSERT_EQUAL_INT(1, pager->freelist_count);
+
+    pager_close(pager);
+}
+
+void test_pager_allocate_page_reuses_freed(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    /* 3개 페이지 할당 */
+    page_num_t page1, page2, page3;
+    pager_allocate_page(pager, &page1);  /* 1 */
+    pager_allocate_page(pager, &page2);  /* 2 */
+    pager_allocate_page(pager, &page3);  /* 3 */
+
+    /* page2를 free */
+    pager_free_page(pager, page2);
+
+    /* 다시 할당하면 page2를 재사용해야 함 */
+    page_num_t page4;
+    pager_allocate_page(pager, &page4);
+    TEST_ASSERT_EQUAL_INT(page2, page4);  /* 2가 재사용됨 */
+
+    /* freelist_count는 0이어야 함 */
+    TEST_ASSERT_EQUAL_INT(0, pager->freelist_count);
+
+    pager_close(pager);
+}
+
+void test_pager_freelist_persistence(void) {
+    /* 페이지 할당 및 free */
+    Pager* pager1 = NULL;
+    pager_open(TEST_DB_FILE, &pager1);
+
+    page_num_t page1, page2, page3;
+    pager_allocate_page(pager1, &page1);
+    pager_allocate_page(pager1, &page2);
+    pager_allocate_page(pager1, &page3);
+
+    /* page2를 free */
+    pager_free_page(pager1, page2);
+    pager_close(pager1);
+
+    /* 재오픈 */
+    Pager* pager2 = NULL;
+    pager_open(TEST_DB_FILE, &pager2);
+
+    /* freelist가 유지되어야 함 */
+    TEST_ASSERT_EQUAL_INT(1, pager2->freelist_count);
+
+    /* 할당 시 freed page를 재사용 */
+    page_num_t page4;
+    pager_allocate_page(pager2, &page4);
+    TEST_ASSERT_EQUAL_INT(page2, page4);
+
+    pager_close(pager2);
+}
+
+void test_pager_get_page_count(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    /* 초기 */
+    TEST_ASSERT_EQUAL_INT(1, pager_get_page_count(pager));
+
+    /* 페이지 할당 */
+    page_num_t page;
+    pager_allocate_page(pager, &page);
+    TEST_ASSERT_EQUAL_INT(2, pager_get_page_count(pager));
+
+    pager_close(pager);
+}
+
+void test_pager_multiple_free_and_allocate(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    /* 5개 페이지 할당 */
+    page_num_t pages[5];
+    for (int i = 0; i < 5; i++) {
+        pager_allocate_page(pager, &pages[i]);
+    }
+
+    /* 3개 free (페이지 2, 3, 4) */
+    pager_free_page(pager, pages[1]);
+    pager_free_page(pager, pages[2]);
+    pager_free_page(pager, pages[3]);
+
+    TEST_ASSERT_EQUAL_INT(3, pager->freelist_count);
+
+    /* 3개 다시 할당 - 역순으로 재사용됨 (LIFO) */
+    page_num_t new_page;
+    pager_allocate_page(pager, &new_page);
+    TEST_ASSERT_EQUAL_INT(pages[3], new_page);  /* 마지막에 freed된 것부터 */
+
+    pager_allocate_page(pager, &new_page);
+    TEST_ASSERT_EQUAL_INT(pages[2], new_page);
+
+    pager_allocate_page(pager, &new_page);
+    TEST_ASSERT_EQUAL_INT(pages[1], new_page);
+
+    TEST_ASSERT_EQUAL_INT(0, pager->freelist_count);
+
+    pager_close(pager);
+}
+
+/* Error cases */
+void test_pager_allocate_page_null_pager(void) {
+    page_num_t page;
+    Status s = pager_allocate_page(NULL, &page);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+}
+
+void test_pager_allocate_page_null_output(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    Status s = pager_allocate_page(pager, NULL);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+
+    pager_close(pager);
+}
+
+void test_pager_free_page_null_pager(void) {
+    Status s = pager_free_page(NULL, 1);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+}
+
+void test_pager_free_page_metadata(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    /* Page 0 (metadata)를 free하면 안 됨 */
+    Status s = pager_free_page(pager, 0);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+
+    pager_close(pager);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -274,6 +455,18 @@ int main(void) {
     RUN_TEST(test_pager_write_page_null_pager);
     RUN_TEST(test_pager_write_page_null_page);
     RUN_TEST(test_pager_read_beyond_file);
+
+    /* P1.7: Free page management tests */
+    RUN_TEST(test_pager_allocate_page_sequential);
+    RUN_TEST(test_pager_free_page_adds_to_freelist);
+    RUN_TEST(test_pager_allocate_page_reuses_freed);
+    RUN_TEST(test_pager_freelist_persistence);
+    RUN_TEST(test_pager_get_page_count);
+    RUN_TEST(test_pager_multiple_free_and_allocate);
+    RUN_TEST(test_pager_allocate_page_null_pager);
+    RUN_TEST(test_pager_allocate_page_null_output);
+    RUN_TEST(test_pager_free_page_null_pager);
+    RUN_TEST(test_pager_free_page_metadata);
 
     return UNITY_END();
 }

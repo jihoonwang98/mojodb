@@ -77,6 +77,8 @@ Status pager_open(const char* filename, Pager** pager_out) {
         }
 
         pager->page_count = 1;
+        pager->freelist_head = INVALID_PAGE_NUM;
+        pager->freelist_count = 0;
     } else {
         /* Existing file: read metadata page */
         Page metadata_page;
@@ -99,11 +101,9 @@ Status pager_open(const char* filename, Pager** pager_out) {
         }
 
         pager->page_count = metadata_page.metadata.page_count;
+        pager->freelist_head = metadata_page.metadata.freelist_head;
+        pager->freelist_count = metadata_page.metadata.freelist_count;
     }
-
-    /* Initialize freelist (will be managed in P1.7) */
-    pager->freelist_head = INVALID_PAGE_NUM;
-    pager->freelist_count = 0;
 
     *pager_out = pager;
     return STATUS_SUCCESS;
@@ -232,4 +232,164 @@ Status pager_write_page(Pager* pager, page_num_t page_num, const Page* page) {
     }
 
     return STATUS_SUCCESS;
+}
+
+/*
+ * Allocate a new page
+ *
+ * Returns the next available page number. If there are freed pages in the
+ * freelist, reuses them (LIFO order). Otherwise, extends the file by
+ * incrementing page_count.
+ *
+ * @param pager         Pager instance
+ * @param page_num_out  Output pointer for allocated page number
+ * @return              STATUS_SUCCESS or error code
+ */
+Status pager_allocate_page(Pager* pager, page_num_t* page_num_out) {
+    /* Validate parameters */
+    if (!pager || !page_num_out) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Check if freelist has available pages */
+    if (pager->freelist_head != INVALID_PAGE_NUM) {
+        /* Reuse a freed page */
+        page_num_t allocated_page = pager->freelist_head;
+
+        /* Read the freed page to get next pointer */
+        Page page;
+        Status s = pager_read_page(pager, allocated_page, &page);
+        if (s != STATUS_SUCCESS) {
+            return s;
+        }
+
+        /* Next free page is stored in first 4 bytes */
+        page_num_t next_free;
+        memcpy(&next_free, page.raw, sizeof(page_num_t));
+
+        /* Update freelist head */
+        pager->freelist_head = next_free;
+        pager->freelist_count--;
+
+        /* Update metadata page */
+        Page metadata_page;
+        if (lseek(pager->fd, 0, SEEK_SET) != 0) {
+            return STATUS_IO_ERROR;
+        }
+        if (read(pager->fd, &metadata_page, PAGE_SIZE) != PAGE_SIZE) {
+            return STATUS_IO_ERROR;
+        }
+
+        metadata_page.metadata.freelist_head = pager->freelist_head;
+        metadata_page.metadata.freelist_count = pager->freelist_count;
+
+        if (lseek(pager->fd, 0, SEEK_SET) != 0) {
+            return STATUS_IO_ERROR;
+        }
+        if (write(pager->fd, &metadata_page, PAGE_SIZE) != PAGE_SIZE) {
+            return STATUS_IO_ERROR;
+        }
+
+        *page_num_out = allocated_page;
+        return STATUS_SUCCESS;
+    } else {
+        /* No free pages: allocate new page by extending file */
+        page_num_t new_page = pager->page_count;
+        pager->page_count++;
+
+        /* Update metadata page */
+        Page metadata_page;
+        if (lseek(pager->fd, 0, SEEK_SET) != 0) {
+            return STATUS_IO_ERROR;
+        }
+        if (read(pager->fd, &metadata_page, PAGE_SIZE) != PAGE_SIZE) {
+            return STATUS_IO_ERROR;
+        }
+
+        metadata_page.metadata.page_count = pager->page_count;
+
+        if (lseek(pager->fd, 0, SEEK_SET) != 0) {
+            return STATUS_IO_ERROR;
+        }
+        if (write(pager->fd, &metadata_page, PAGE_SIZE) != PAGE_SIZE) {
+            return STATUS_IO_ERROR;
+        }
+
+        *page_num_out = new_page;
+        return STATUS_SUCCESS;
+    }
+}
+
+/*
+ * Free a page
+ *
+ * Marks a page as freed by adding it to the freelist. The page number is
+ * pushed onto the freelist (LIFO), and the page itself stores the previous
+ * freelist head in its first 4 bytes.
+ *
+ * @param pager     Pager instance
+ * @param page_num  Page number to free
+ * @return          STATUS_SUCCESS or error code
+ */
+Status pager_free_page(Pager* pager, page_num_t page_num) {
+    /* Validate parameters */
+    if (!pager) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Cannot free metadata page */
+    if (page_num == 0) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Prepare freed page: store current freelist head as next pointer */
+    Page page = {0};
+    memcpy(page.raw, &pager->freelist_head, sizeof(page_num_t));
+
+    /* Write the freed page */
+    Status s = pager_write_page(pager, page_num, &page);
+    if (s != STATUS_SUCCESS) {
+        return s;
+    }
+
+    /* Update freelist */
+    pager->freelist_head = page_num;
+    pager->freelist_count++;
+
+    /* Update metadata page */
+    Page metadata_page;
+    if (lseek(pager->fd, 0, SEEK_SET) != 0) {
+        return STATUS_IO_ERROR;
+    }
+    if (read(pager->fd, &metadata_page, PAGE_SIZE) != PAGE_SIZE) {
+        return STATUS_IO_ERROR;
+    }
+
+    metadata_page.metadata.freelist_head = pager->freelist_head;
+    metadata_page.metadata.freelist_count = pager->freelist_count;
+
+    if (lseek(pager->fd, 0, SEEK_SET) != 0) {
+        return STATUS_IO_ERROR;
+    }
+    if (write(pager->fd, &metadata_page, PAGE_SIZE) != PAGE_SIZE) {
+        return STATUS_IO_ERROR;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Get total page count
+ *
+ * Returns the total number of pages in the database file, including
+ * the metadata page and any freed pages.
+ *
+ * @param pager  Pager instance
+ * @return       Total page count, or 0 if pager is NULL
+ */
+page_num_t pager_get_page_count(Pager* pager) {
+    if (!pager) {
+        return 0;
+    }
+    return pager->page_count;
 }
