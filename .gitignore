@@ -44,6 +44,8 @@ obj/
 # Test Output
 tests/*.out
 tests/test_*
+!tests/test_*.c
+!tests/test_*.h
 test_results/
 *.test
 

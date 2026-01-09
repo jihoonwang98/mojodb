@@ -8,13 +8,18 @@ SRC_DIR = src
 BUILD_DIR = build
 TEST_DIR = tests
 INCLUDE_DIR = include
+UNITY_DIR = tests/unity
 
 # Source files
 SRCS = $(wildcard $(SRC_DIR)/*.c)
 OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
 
+# Unity framework
+UNITY_OBJ = $(BUILD_DIR)/unity.o
+TEST_INCLUDES = $(INCLUDES) -I$(UNITY_DIR)
+
 # Test files
-TEST_SRCS = $(wildcard $(TEST_DIR)/*.c)
+TEST_SRCS = $(wildcard $(TEST_DIR)/test_*.c)
 TEST_BINS = $(TEST_SRCS:$(TEST_DIR)/%.c=$(BUILD_DIR)/%)
 
 # Default target
@@ -29,9 +34,13 @@ $(BUILD_DIR):
 $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
+# Compile Unity framework
+$(UNITY_OBJ): $(UNITY_DIR)/unity.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -I$(UNITY_DIR) -c $< -o $@
+
 # Compile and link test executables
-$(BUILD_DIR)/%: $(TEST_DIR)/%.c $(OBJS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(INCLUDES) $< $(OBJS) -o $@
+$(BUILD_DIR)/test_%: $(TEST_DIR)/test_%.c $(OBJS) $(UNITY_OBJ) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(TEST_INCLUDES) $< $(OBJS) $(UNITY_OBJ) -o $@
 
 # Run all tests
 test: $(TEST_BINS)
