@@ -343,33 +343,159 @@ static u16 leaf_node_find_insert_position(const Page* page, BTreeKey key, bool* 
 }
 
 /*
- * Insert a key-value pair into the B-tree
+ * Helper: Split a full root leaf node
  *
- * For P1.13: Only handles insertion into non-full leaf nodes.
- * Returns STATUS_FULL if node is full (splitting will be added in P1.14).
+ * When the root is a leaf and it's full, we need to split it.
+ * This creates a new internal root and two leaf children.
  *
- * @param btree  B-tree instance
- * @param key    Key to insert
- * @param value  Value to associate with key
- * @return       STATUS_SUCCESS or error code
+ * @param btree     B-tree instance
+ * @param old_root  Full root leaf page
+ * @param old_root_num  Page number of old root
+ * @param new_key   Key to insert
+ * @param new_value Value to insert
+ * @return          STATUS_SUCCESS or error code
  */
-Status btree_insert(BTree* btree, BTreeKey key, BTreeValue value) {
-    /* Validate parameters */
-    if (!btree) {
-        return STATUS_INVALID_ARGUMENT;
+static Status split_root_leaf(BTree* btree, Page* old_root, page_num_t old_root_num,
+                              BTreeKey new_key, BTreeValue new_value) {
+    Status s;
+
+    /* Allocate new pages */
+    page_num_t new_root_num, right_leaf_num;
+
+    s = pager_allocate_page(btree->pager, &new_root_num);
+    if (s != STATUS_SUCCESS) return s;
+
+    s = pager_allocate_page(btree->pager, &right_leaf_num);
+    if (s != STATUS_SUCCESS) return s;
+
+    /* Create temporary array to hold all keys + new key */
+    LeafCell all_cells[LEAF_NODE_MAX_CELLS + 1];
+    u16 total_cells = 0;
+
+    /* Copy existing cells from old root */
+    CellPointer* old_cell_ptrs = (CellPointer*)(old_root->raw + LEAF_NODE_HEADER_SIZE);
+    for (u16 i = 0; i < LEAF_NODE_MAX_CELLS; i++) {
+        LeafCell* cell = (LeafCell*)(old_root->raw + old_cell_ptrs[i]);
+        all_cells[total_cells++] = *cell;
     }
 
-    /* Read root page (for now, only leaf root is supported) */
+    /* Insert new key in sorted position */
+    u16 insert_pos = total_cells;
+    for (u16 i = 0; i < total_cells; i++) {
+        if (new_key < all_cells[i].key) {
+            insert_pos = i;
+            break;
+        } else if (new_key == all_cells[i].key) {
+            /* Update existing key */
+            all_cells[i].value = new_value;
+            insert_pos = total_cells; /* Signal no insert needed */
+            break;
+        }
+    }
+
+    if (insert_pos < total_cells) {
+        /* Shift cells to make room */
+        for (u16 i = total_cells; i > insert_pos; i--) {
+            all_cells[i] = all_cells[i - 1];
+        }
+        all_cells[insert_pos].key = new_key;
+        all_cells[insert_pos].value = new_value;
+        total_cells++;
+    }
+
+    /* Split point: half the cells */
+    u16 split_index = total_cells / 2;
+
+    /* Create left leaf (reuse old root page) */
+    Page left_leaf = {0};
+    left_leaf.generic.header.page_type = PAGE_TYPE_TABLE_LEAF;
+    left_leaf.generic.header.cell_count = 0;
+    left_leaf.generic.header.cell_content_offset = PAGE_SIZE;
+    left_leaf.generic.header.free_block_offset = 0;
+    left_leaf.table_leaf.btree_header.is_root = 0;
+    left_leaf.table_leaf.btree_header.parent = new_root_num;
+
+    /* Create right leaf */
+    Page right_leaf = {0};
+    right_leaf.generic.header.page_type = PAGE_TYPE_TABLE_LEAF;
+    right_leaf.generic.header.cell_count = 0;
+    right_leaf.generic.header.cell_content_offset = PAGE_SIZE;
+    right_leaf.generic.header.free_block_offset = 0;
+    right_leaf.table_leaf.btree_header.is_root = 0;
+    right_leaf.table_leaf.btree_header.parent = new_root_num;
+
+    /* Distribute cells */
+    CellPointer* left_ptrs = (CellPointer*)(left_leaf.raw + LEAF_NODE_HEADER_SIZE);
+    CellPointer* right_ptrs = (CellPointer*)(right_leaf.raw + LEAF_NODE_HEADER_SIZE);
+
+    /* Left half */
+    for (u16 i = 0; i < split_index; i++) {
+        u16 offset = left_leaf.generic.header.cell_content_offset - LEAF_CELL_SIZE;
+        LeafCell* cell = (LeafCell*)(left_leaf.raw + offset);
+        *cell = all_cells[i];
+        left_ptrs[left_leaf.generic.header.cell_count++] = offset;
+        left_leaf.generic.header.cell_content_offset = offset;
+    }
+
+    /* Right half */
+    for (u16 i = split_index; i < total_cells; i++) {
+        u16 offset = right_leaf.generic.header.cell_content_offset - LEAF_CELL_SIZE;
+        LeafCell* cell = (LeafCell*)(right_leaf.raw + offset);
+        *cell = all_cells[i];
+        right_ptrs[right_leaf.generic.header.cell_count++] = offset;
+        right_leaf.generic.header.cell_content_offset = offset;
+    }
+
+    /* Create new internal root */
+    Page new_root = {0};
+    new_root.generic.header.page_type = PAGE_TYPE_TABLE_INTERNAL;
+    new_root.generic.header.cell_count = 1;
+    new_root.generic.header.cell_content_offset = PAGE_SIZE - INTERNAL_CELL_SIZE;
+    new_root.generic.header.free_block_offset = 0;
+    new_root.table_internal.btree_header.is_root = 1;
+    new_root.table_internal.btree_header.parent = INVALID_PAGE_NUM;
+    new_root.table_internal.internal_header.right_child = right_leaf_num;
+
+    /* Add first key of right child to root */
+    BTreeKey split_key = all_cells[split_index].key;
+    InternalCell* root_cell = (InternalCell*)(new_root.raw + new_root.generic.header.cell_content_offset);
+    root_cell->key = split_key;
+    root_cell->left_child = old_root_num;
+
+    CellPointer* root_ptrs = (CellPointer*)(new_root.raw + INTERNAL_NODE_HEADER_TOTAL);
+    root_ptrs[0] = new_root.generic.header.cell_content_offset;
+
+    /* Write all pages */
+    s = pager_write_page(btree->pager, old_root_num, &left_leaf);
+    if (s != STATUS_SUCCESS) return s;
+
+    s = pager_write_page(btree->pager, right_leaf_num, &right_leaf);
+    if (s != STATUS_SUCCESS) return s;
+
+    s = pager_write_page(btree->pager, new_root_num, &new_root);
+    if (s != STATUS_SUCCESS) return s;
+
+    /* Update B-tree root */
+    btree->root_page_num = new_root_num;
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Helper: Insert into a leaf node (non-full)
+ *
+ * @param btree      B-tree instance
+ * @param leaf_num   Page number of leaf
+ * @param key        Key to insert
+ * @param value      Value to insert
+ * @return           STATUS_SUCCESS or error code
+ */
+static Status insert_into_leaf(BTree* btree, page_num_t leaf_num,
+                               BTreeKey key, BTreeValue value) {
     Page page;
-    Status s = pager_read_page(btree->pager, btree->root_page_num, &page);
+    Status s = pager_read_page(btree->pager, leaf_num, &page);
     if (s != STATUS_SUCCESS) {
         return s;
-    }
-
-    /* For P1.13, we only support leaf nodes (no internal nodes yet) */
-    if (page.generic.header.page_type != PAGE_TYPE_TABLE_LEAF) {
-        /* Internal nodes will be supported in P1.14-P1.15 */
-        return STATUS_ERROR;
     }
 
     u16 cell_count = page.generic.header.cell_count;
@@ -385,16 +511,17 @@ Status btree_insert(BTree* btree, BTreeKey key, BTreeValue value) {
         cell->value = value;
 
         /* Write updated page back */
-        s = pager_write_page(btree->pager, btree->root_page_num, &page);
+        s = pager_write_page(btree->pager, leaf_num, &page);
         return s;
     }
 
-    /* Check if node is full (no split support yet) */
+    /* Check if node is full */
     if (cell_count >= LEAF_NODE_MAX_CELLS) {
+        /* TODO P1.15: Handle leaf split with parent update */
         return STATUS_FULL;
     }
 
-    /* Allocate space for new cell at end of content area */
+    /* Node has space - insert normally */
     u16 cell_offset = page.generic.header.cell_content_offset - LEAF_CELL_SIZE;
     LeafCell* new_cell = (LeafCell*)(page.raw + cell_offset);
     new_cell->key = key;
@@ -416,6 +543,122 @@ Status btree_insert(BTree* btree, BTreeKey key, BTreeValue value) {
     page.generic.header.cell_content_offset = cell_offset;
 
     /* Write updated page back */
-    s = pager_write_page(btree->pager, btree->root_page_num, &page);
+    s = pager_write_page(btree->pager, leaf_num, &page);
     return s;
+}
+
+/*
+ * Helper: Find the correct leaf for a key (starting from internal node)
+ *
+ * @param btree      B-tree instance
+ * @param internal   Internal node page
+ * @param key        Key to find leaf for
+ * @param leaf_num_out Output for leaf page number
+ * @return           STATUS_SUCCESS or error code
+ */
+static Status find_leaf_for_key(BTree* btree, const Page* internal, BTreeKey key,
+                                page_num_t* leaf_num_out) {
+    u16 cell_count = internal->generic.header.cell_count;
+    page_num_t child_page_num;
+
+    /* Find correct child */
+    int i;
+    for (i = 0; i < cell_count; i++) {
+        CellPointer cell_ptr = ((CellPointer*)(internal->raw + INTERNAL_NODE_HEADER_TOTAL))[i];
+        InternalCell* cell = (InternalCell*)(internal->raw + cell_ptr);
+
+        if (key < cell->key) {
+            child_page_num = cell->left_child;
+            goto follow_child;
+        }
+    }
+
+    /* Key >= all keys, follow rightmost child */
+    child_page_num = internal->table_internal.internal_header.right_child;
+
+follow_child:
+    /* Read child page */
+    Page child_page;
+    Status s = pager_read_page(btree->pager, child_page_num, &child_page);
+    if (s != STATUS_SUCCESS) {
+        return s;
+    }
+
+    /* If child is leaf, we're done */
+    if (child_page.generic.header.page_type == PAGE_TYPE_TABLE_LEAF) {
+        *leaf_num_out = child_page_num;
+        return STATUS_SUCCESS;
+    }
+
+    /* Otherwise, recursively find leaf */
+    return find_leaf_for_key(btree, &child_page, key, leaf_num_out);
+}
+
+/*
+ * Insert a key-value pair into the B-tree
+ *
+ * P1.14: Now handles node splits (root leaf splitting).
+ *
+ * @param btree  B-tree instance
+ * @param key    Key to insert
+ * @param value  Value to associate with key
+ * @return       STATUS_SUCCESS or error code
+ */
+Status btree_insert(BTree* btree, BTreeKey key, BTreeValue value) {
+    /* Validate parameters */
+    if (!btree) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Read root page */
+    Page page;
+    Status s = pager_read_page(btree->pager, btree->root_page_num, &page);
+    if (s != STATUS_SUCCESS) {
+        return s;
+    }
+
+    /* Handle based on root type */
+    if (page.generic.header.page_type == PAGE_TYPE_TABLE_LEAF) {
+        /* Root is a leaf */
+        u16 cell_count = page.generic.header.cell_count;
+
+        /* Find insertion position */
+        bool key_exists = false;
+        u16 insert_index = leaf_node_find_insert_position(&page, key, &key_exists);
+
+        if (key_exists) {
+            /* Key already exists - update the value */
+            CellPointer cell_ptr = ((CellPointer*)(page.raw + LEAF_NODE_HEADER_SIZE))[insert_index];
+            LeafCell* cell = (LeafCell*)(page.raw + cell_ptr);
+            cell->value = value;
+
+            /* Write updated page back */
+            s = pager_write_page(btree->pager, btree->root_page_num, &page);
+            return s;
+        }
+
+        /* Check if node is full - trigger split */
+        if (cell_count >= LEAF_NODE_MAX_CELLS) {
+            /* Split the root leaf */
+            return split_root_leaf(btree, &page, btree->root_page_num, key, value);
+        }
+
+        /* Insert into non-full root leaf */
+        return insert_into_leaf(btree, btree->root_page_num, key, value);
+
+    } else if (page.generic.header.page_type == PAGE_TYPE_TABLE_INTERNAL) {
+        /* Root is internal - find the correct leaf */
+        page_num_t leaf_num;
+        s = find_leaf_for_key(btree, &page, key, &leaf_num);
+        if (s != STATUS_SUCCESS) {
+            return s;
+        }
+
+        /* Insert into the leaf */
+        return insert_into_leaf(btree, leaf_num, key, value);
+
+    } else {
+        /* Invalid page type */
+        return STATUS_CORRUPTION;
+    }
 }

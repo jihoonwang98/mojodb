@@ -466,7 +466,7 @@ void test_btree_insert_many_keys(void) {
     pager_close(pager);
 }
 
-void test_btree_insert_full_node_returns_error(void) {
+void test_btree_insert_full_node_triggers_split(void) {
     Pager* pager = NULL;
     pager_open(TEST_DB_FILE, &pager);
 
@@ -481,12 +481,17 @@ void test_btree_insert_full_node_returns_error(void) {
 
     /* Verify node is full */
     Page page;
-    pager_read_page(pager, btree->root_page_num, &page);
+    page_num_t old_root = btree->root_page_num;
+    pager_read_page(pager, old_root, &page);
     TEST_ASSERT_EQUAL_INT(LEAF_NODE_MAX_CELLS, page.generic.header.cell_count);
 
-    /* Try to insert one more (should fail - no split support yet) */
+    /* Insert one more - should trigger split (P1.14) */
     Status s = btree_insert(btree, 9999, 99990);
-    TEST_ASSERT_EQUAL_INT(STATUS_FULL, s);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+
+    /* After split, root should be internal node */
+    pager_read_page(pager, btree->root_page_num, &page);
+    TEST_ASSERT_EQUAL_INT(PAGE_TYPE_TABLE_INTERNAL, page.generic.header.page_type);
 
     btree_close(btree);
     pager_close(pager);
@@ -533,6 +538,152 @@ void test_btree_insert_null_btree(void) {
     TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
 }
 
+/* ============================================================
+ * P1.14 Tests: B-tree Node Splitting
+ * ============================================================ */
+
+void test_btree_insert_triggers_leaf_split(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Fill root to maximum (255 keys) */
+    for (int i = 0; i < LEAF_NODE_MAX_CELLS; i++) {
+        Status s = btree_insert(btree, i, i * 10);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Insert one more - should trigger split (P1.14) */
+    Status s = btree_insert(btree, LEAF_NODE_MAX_CELLS, LEAF_NODE_MAX_CELLS * 10);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+
+    /* Verify all 256 keys are searchable */
+    for (int i = 0; i <= LEAF_NODE_MAX_CELLS; i++) {
+        BTreeValue value;
+        s = btree_search(btree, i, &value);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+        TEST_ASSERT_EQUAL_INT64(i * 10, value);
+    }
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_split_increases_tree_height(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    page_num_t original_root = btree->root_page_num;
+
+    /* Fill and trigger split */
+    for (int i = 0; i <= LEAF_NODE_MAX_CELLS; i++) {
+        btree_insert(btree, i, i * 10);
+    }
+
+    /* After split, root should be internal node */
+    Page root_page;
+    pager_read_page(pager, btree->root_page_num, &root_page);
+
+    /* Root might be new page or might have changed type */
+    bool is_internal = (root_page.generic.header.page_type == PAGE_TYPE_TABLE_INTERNAL);
+    TEST_ASSERT_TRUE(is_internal);
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_insert_up_to_512_keys(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* P1.14: Insert up to 512 keys (2 full leaves after one root split) */
+    /* Beyond this requires non-root leaf splitting (P1.15) */
+    for (int i = 0; i < 512; i++) {
+        Status s = btree_insert(btree, i, i * 10);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Verify all keys are searchable */
+    for (int i = 0; i < 512; i++) {
+        BTreeValue value;
+        Status s = btree_search(btree, i, &value);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+        TEST_ASSERT_EQUAL_INT64(i * 10, value);
+    }
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_insert_reverse_order_up_to_512(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert in reverse order - tests different split scenarios */
+    /* P1.14: Limited to 512 keys max */
+    for (int i = 511; i >= 0; i--) {
+        Status s = btree_insert(btree, i, i * 10);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Verify all keys */
+    for (int i = 0; i < 512; i++) {
+        BTreeValue value;
+        Status s = btree_search(btree, i, &value);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+        TEST_ASSERT_EQUAL_INT64(i * 10, value);
+    }
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_split_with_duplicate_updates(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert 400 keys (within P1.14 limit of 512) */
+    for (int i = 0; i < 400; i++) {
+        Status s = btree_insert(btree, i, i * 10);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Update some keys after split */
+    for (int i = 0; i < 400; i += 10) {
+        Status s = btree_insert(btree, i, i * 999);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Verify updated values */
+    for (int i = 0; i < 400; i++) {
+        BTreeValue value;
+        Status s = btree_search(btree, i, &value);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+        if (i % 10 == 0) {
+            TEST_ASSERT_EQUAL_INT64(i * 999, value);
+        } else {
+            TEST_ASSERT_EQUAL_INT64(i * 10, value);
+        }
+    }
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -562,9 +713,16 @@ int main(void) {
     RUN_TEST(test_btree_insert_unsorted_keys);
     RUN_TEST(test_btree_insert_duplicate_key_updates_value);
     RUN_TEST(test_btree_insert_many_keys);
-    RUN_TEST(test_btree_insert_full_node_returns_error);
+    RUN_TEST(test_btree_insert_full_node_triggers_split);
     RUN_TEST(test_btree_insert_negative_keys);
     RUN_TEST(test_btree_insert_null_btree);
+
+    /* P1.14: B-tree node splitting tests */
+    RUN_TEST(test_btree_insert_triggers_leaf_split);
+    RUN_TEST(test_btree_split_increases_tree_height);
+    RUN_TEST(test_btree_insert_up_to_512_keys);
+    RUN_TEST(test_btree_insert_reverse_order_up_to_512);
+    RUN_TEST(test_btree_split_with_duplicate_updates);
 
     return UNITY_END();
 }
