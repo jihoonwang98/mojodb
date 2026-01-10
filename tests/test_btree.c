@@ -684,6 +684,175 @@ void test_btree_split_with_duplicate_updates(void) {
     pager_close(pager);
 }
 
+/* ============================================================
+ * P1.15 Tests: Complete B-tree Insertion with Cascading Splits
+ * ============================================================ */
+
+void test_btree_insert_beyond_512_keys(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* P1.15: Insert beyond 512 keys - requires non-root leaf splitting */
+    for (int i = 0; i < 1000; i++) {
+        Status s = btree_insert(btree, i, i * 10);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Verify all keys are searchable */
+    for (int i = 0; i < 1000; i++) {
+        BTreeValue value;
+        Status s = btree_search(btree, i, &value);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+        TEST_ASSERT_EQUAL_INT64(i * 10, value);
+    }
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_insert_large_dataset(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert 5000 keys to test multiple levels of splits */
+    for (int i = 0; i < 5000; i++) {
+        Status s = btree_insert(btree, i, i * 100);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Verify all keys */
+    for (int i = 0; i < 5000; i++) {
+        BTreeValue value;
+        Status s = btree_search(btree, i, &value);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+        TEST_ASSERT_EQUAL_INT64(i * 100, value);
+    }
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_insert_reverse_large_dataset(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert 5000 keys in reverse order - stresses different split paths */
+    for (int i = 4999; i >= 0; i--) {
+        Status s = btree_insert(btree, i, i * 100);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Verify all keys */
+    for (int i = 0; i < 5000; i++) {
+        BTreeValue value;
+        Status s = btree_search(btree, i, &value);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+        TEST_ASSERT_EQUAL_INT64(i * 100, value);
+    }
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_insert_random_pattern(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert keys with gaps - tests various split scenarios */
+    for (int i = 0; i < 2000; i++) {
+        /* Create pseudo-random pattern: i * 7 % 10000 */
+        int key = (i * 7) % 10000;
+        Status s = btree_insert(btree, key, key * 2);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Verify all inserted keys */
+    for (int i = 0; i < 2000; i++) {
+        int key = (i * 7) % 10000;
+        BTreeValue value;
+        Status s = btree_search(btree, key, &value);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+        TEST_ASSERT_EQUAL_INT64(key * 2, value);
+    }
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_cascading_splits(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert enough keys to trigger cascading splits
+     * With max 255 keys per leaf and 339 per internal node,
+     * we need to insert many keys to fill multiple levels */
+    for (int i = 0; i < 10000; i++) {
+        Status s = btree_insert(btree, i, i * 5);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Verify all keys are still searchable */
+    for (int i = 0; i < 10000; i++) {
+        BTreeValue value;
+        Status s = btree_search(btree, i, &value);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+        TEST_ASSERT_EQUAL_INT64(i * 5, value);
+    }
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_btree_insert_with_updates_large(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert 3000 keys */
+    for (int i = 0; i < 3000; i++) {
+        Status s = btree_insert(btree, i, i);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Update every 5th key */
+    for (int i = 0; i < 3000; i += 5) {
+        Status s = btree_insert(btree, i, i * 1000);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    }
+
+    /* Verify all values */
+    for (int i = 0; i < 3000; i++) {
+        BTreeValue value;
+        Status s = btree_search(btree, i, &value);
+        TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+        if (i % 5 == 0) {
+            TEST_ASSERT_EQUAL_INT64(i * 1000, value);
+        } else {
+            TEST_ASSERT_EQUAL_INT64(i, value);
+        }
+    }
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -723,6 +892,14 @@ int main(void) {
     RUN_TEST(test_btree_insert_up_to_512_keys);
     RUN_TEST(test_btree_insert_reverse_order_up_to_512);
     RUN_TEST(test_btree_split_with_duplicate_updates);
+
+    /* P1.15: Complete B-tree insertion with cascading splits */
+    RUN_TEST(test_btree_insert_beyond_512_keys);
+    RUN_TEST(test_btree_insert_large_dataset);
+    RUN_TEST(test_btree_insert_reverse_large_dataset);
+    RUN_TEST(test_btree_insert_random_pattern);
+    RUN_TEST(test_btree_cascading_splits);
+    RUN_TEST(test_btree_insert_with_updates_large);
 
     return UNITY_END();
 }

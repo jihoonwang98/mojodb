@@ -87,16 +87,20 @@ typedef struct __attribute__((packed)) {
  *
  * Available space: LEAF_NODE_USABLE_SIZE = 4082 bytes
  * Each cell: LEAF_CELL_SIZE = 16 bytes
- * Max cells: 4082 / 16 = 255 cells
+ * Each cell pointer: CELL_POINTER_SIZE = 2 bytes
+ * Max cells: 4082 / (16 + 2) = 226 cells
+ *
+ * Formula: N cells need N*16 bytes (data) + N*2 bytes (pointers) = N*18 bytes
  */
-#define LEAF_NODE_MAX_CELLS   (LEAF_NODE_USABLE_SIZE / LEAF_CELL_SIZE)  /* 255 */
+#define LEAF_NODE_MAX_CELLS   (LEAF_NODE_USABLE_SIZE / (LEAF_CELL_SIZE + CELL_POINTER_SIZE))  /* 226 */
 
 /*
  * Internal Node Capacity
  *
  * Available space: INTERNAL_NODE_USABLE_SIZE = 4078 bytes
  * Each cell: INTERNAL_CELL_SIZE = 12 bytes
- * Max cells: 4078 / 12 = 339 cells
+ * Each cell pointer: CELL_POINTER_SIZE = 2 bytes
+ * Max cells: 4078 / (12 + 2) = 291 cells
  *
  * Note: Internal nodes have N keys and N+1 children.
  * The rightmost child is stored in the header, so we have:
@@ -104,15 +108,17 @@ typedef struct __attribute__((packed)) {
  * - N left children in cells
  * - 1 right child in header
  * Total: N+1 children
+ *
+ * Formula: N cells need N*12 bytes (data) + N*2 bytes (pointers) = N*14 bytes
  */
-#define INTERNAL_NODE_MAX_CELLS  (INTERNAL_NODE_USABLE_SIZE / INTERNAL_CELL_SIZE)  /* 339 */
+#define INTERNAL_NODE_MAX_CELLS  (INTERNAL_NODE_USABLE_SIZE / (INTERNAL_CELL_SIZE + CELL_POINTER_SIZE))  /* 291 */
 
 /* Internal node has INTERNAL_NODE_MAX_CELLS keys and INTERNAL_NODE_MAX_CELLS+1 children */
-#define INTERNAL_NODE_MAX_KEYS     INTERNAL_NODE_MAX_CELLS                          /* 339 */
-#define INTERNAL_NODE_MAX_CHILDREN (INTERNAL_NODE_MAX_CELLS + 1)                    /* 340 */
+#define INTERNAL_NODE_MAX_KEYS     INTERNAL_NODE_MAX_CELLS                          /* 291 */
+#define INTERNAL_NODE_MAX_CHILDREN (INTERNAL_NODE_MAX_CELLS + 1)                    /* 292 */
 
 /* Leaf node stores data, so max keys = max cells */
-#define LEAF_NODE_MAX_KEYS         LEAF_NODE_MAX_CELLS                              /* 255 */
+#define LEAF_NODE_MAX_KEYS         LEAF_NODE_MAX_CELLS                              /* 226 */
 
 /* ============================================================
  * Minimum Keys (for B-tree invariant)
@@ -125,8 +131,8 @@ typedef struct __attribute__((packed)) {
  *
  * Root node is exempt from this requirement and can have as few as 1 key.
  */
-#define LEAF_NODE_MIN_KEYS      (LEAF_NODE_MAX_KEYS / 2)       /* 127 */
-#define INTERNAL_NODE_MIN_KEYS  (INTERNAL_NODE_MAX_KEYS / 2)   /* 169 */
+#define LEAF_NODE_MIN_KEYS      (LEAF_NODE_MAX_KEYS / 2)       /* 113 */
+#define INTERNAL_NODE_MIN_KEYS  (INTERNAL_NODE_MAX_KEYS / 2)   /* 145 */
 
 /* ============================================================
  * Split Thresholds
@@ -137,8 +143,8 @@ typedef struct __attribute__((packed)) {
  * - Split when node is full (has MAX_KEYS)
  * - After split, both nodes should be at least half full
  */
-#define LEAF_NODE_SPLIT_THRESHOLD     LEAF_NODE_MAX_KEYS       /* 255 */
-#define INTERNAL_NODE_SPLIT_THRESHOLD INTERNAL_NODE_MAX_KEYS   /* 339 */
+#define LEAF_NODE_SPLIT_THRESHOLD     LEAF_NODE_MAX_KEYS       /* 226 */
+#define INTERNAL_NODE_SPLIT_THRESHOLD INTERNAL_NODE_MAX_KEYS   /* 291 */
 
 /* ============================================================
  * B-tree Structure
@@ -255,11 +261,11 @@ _Static_assert(INTERNAL_NODE_MAX_CELLS >= 1,
  * Ensure reasonable capacity
  * (With 4KB pages, we should be able to store many cells)
  */
-_Static_assert(LEAF_NODE_MAX_CELLS >= 100,
-    "Leaf node should hold at least 100 cells for efficiency");
+_Static_assert(LEAF_NODE_MAX_CELLS >= 200,
+    "Leaf node should hold at least 200 cells for efficiency");
 
-_Static_assert(INTERNAL_NODE_MAX_CELLS >= 100,
-    "Internal node should hold at least 100 cells for efficiency");
+_Static_assert(INTERNAL_NODE_MAX_CELLS >= 200,
+    "Internal node should hold at least 200 cells for efficiency");
 
 /*
  * Ensure minimum keys requirement is sensible
