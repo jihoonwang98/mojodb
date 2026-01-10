@@ -288,3 +288,134 @@ Status btree_search(BTree* btree, BTreeKey key, BTreeValue* value_out) {
         return STATUS_CORRUPTION;
     }
 }
+
+/*
+ * Helper: Find insertion position for a key in a leaf node
+ *
+ * Uses binary search to find where a key should be inserted.
+ * Returns the index where the key should be inserted to maintain sorted order.
+ * If key already exists, returns the index of the existing key (for update).
+ *
+ * @param page       Leaf page to search in
+ * @param key        Key to find position for
+ * @param exists_out Output pointer for whether key exists (can be NULL)
+ * @return           Index where key should be inserted (or exists)
+ */
+static u16 leaf_node_find_insert_position(const Page* page, BTreeKey key, bool* exists_out) {
+    u16 cell_count = page->generic.header.cell_count;
+
+    /* Empty node - insert at position 0 */
+    if (cell_count == 0) {
+        if (exists_out) *exists_out = false;
+        return 0;
+    }
+
+    /* Binary search for insertion position */
+    int left = 0;
+    int right = cell_count - 1;
+    int result_index = cell_count;  /* Default: insert at end */
+
+    while (left <= right) {
+        int mid = left + (right - left) / 2;
+
+        /* Get cell pointer */
+        CellPointer cell_ptr = ((CellPointer*)(page->raw + LEAF_NODE_HEADER_SIZE))[mid];
+
+        /* Get cell */
+        LeafCell* cell = (LeafCell*)(page->raw + cell_ptr);
+
+        if (cell->key == key) {
+            /* Key already exists */
+            if (exists_out) *exists_out = true;
+            return mid;
+        } else if (cell->key < key) {
+            left = mid + 1;
+            result_index = left;  /* Insert after this position */
+        } else {
+            right = mid - 1;
+            result_index = mid;  /* Insert at this position */
+        }
+    }
+
+    /* Key doesn't exist */
+    if (exists_out) *exists_out = false;
+    return result_index;
+}
+
+/*
+ * Insert a key-value pair into the B-tree
+ *
+ * For P1.13: Only handles insertion into non-full leaf nodes.
+ * Returns STATUS_FULL if node is full (splitting will be added in P1.14).
+ *
+ * @param btree  B-tree instance
+ * @param key    Key to insert
+ * @param value  Value to associate with key
+ * @return       STATUS_SUCCESS or error code
+ */
+Status btree_insert(BTree* btree, BTreeKey key, BTreeValue value) {
+    /* Validate parameters */
+    if (!btree) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Read root page (for now, only leaf root is supported) */
+    Page page;
+    Status s = pager_read_page(btree->pager, btree->root_page_num, &page);
+    if (s != STATUS_SUCCESS) {
+        return s;
+    }
+
+    /* For P1.13, we only support leaf nodes (no internal nodes yet) */
+    if (page.generic.header.page_type != PAGE_TYPE_TABLE_LEAF) {
+        /* Internal nodes will be supported in P1.14-P1.15 */
+        return STATUS_ERROR;
+    }
+
+    u16 cell_count = page.generic.header.cell_count;
+
+    /* Find insertion position */
+    bool key_exists = false;
+    u16 insert_index = leaf_node_find_insert_position(&page, key, &key_exists);
+
+    if (key_exists) {
+        /* Key already exists - update the value */
+        CellPointer cell_ptr = ((CellPointer*)(page.raw + LEAF_NODE_HEADER_SIZE))[insert_index];
+        LeafCell* cell = (LeafCell*)(page.raw + cell_ptr);
+        cell->value = value;
+
+        /* Write updated page back */
+        s = pager_write_page(btree->pager, btree->root_page_num, &page);
+        return s;
+    }
+
+    /* Check if node is full (no split support yet) */
+    if (cell_count >= LEAF_NODE_MAX_CELLS) {
+        return STATUS_FULL;
+    }
+
+    /* Allocate space for new cell at end of content area */
+    u16 cell_offset = page.generic.header.cell_content_offset - LEAF_CELL_SIZE;
+    LeafCell* new_cell = (LeafCell*)(page.raw + cell_offset);
+    new_cell->key = key;
+    new_cell->value = value;
+
+    /* Get cell pointer array */
+    CellPointer* cell_pointers = (CellPointer*)(page.raw + LEAF_NODE_HEADER_SIZE);
+
+    /* Shift cell pointers to make room for new pointer */
+    for (u16 i = cell_count; i > insert_index; i--) {
+        cell_pointers[i] = cell_pointers[i - 1];
+    }
+
+    /* Insert new cell pointer at correct position */
+    cell_pointers[insert_index] = cell_offset;
+
+    /* Update page header */
+    page.generic.header.cell_count++;
+    page.generic.header.cell_content_offset = cell_offset;
+
+    /* Write updated page back */
+    s = pager_write_page(btree->pager, btree->root_page_num, &page);
+    return s;
+}
