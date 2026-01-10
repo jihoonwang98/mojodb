@@ -853,6 +853,283 @@ void test_btree_insert_with_updates_large(void) {
     pager_close(pager);
 }
 
+/* ============================================================
+ * P1.16 Tests: B-tree Cursor
+ * ============================================================ */
+
+void test_cursor_on_empty_tree(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    Cursor* cursor = NULL;
+    Status s = cursor_create(btree, &cursor);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+    TEST_ASSERT_NOT_NULL(cursor);
+
+    /* Empty tree - cursor should be at end */
+    TEST_ASSERT_TRUE(cursor_at_end(cursor));
+
+    cursor_close(cursor);
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_cursor_single_key(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert one key */
+    btree_insert(btree, 42, 100);
+
+    /* Create cursor */
+    Cursor* cursor = NULL;
+    Status s = cursor_create(btree, &cursor);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
+
+    /* Should not be at end */
+    TEST_ASSERT_FALSE(cursor_at_end(cursor));
+
+    /* Get key and value */
+    BTreeKey key;
+    BTreeValue value;
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, cursor_get_key(cursor, &key));
+    TEST_ASSERT_EQUAL_INT64(42, key);
+    TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, cursor_get_value(cursor, &value));
+    TEST_ASSERT_EQUAL_INT64(100, value);
+
+    /* Advance - should reach end */
+    s = cursor_advance(cursor);
+    TEST_ASSERT_EQUAL_INT(STATUS_NOT_FOUND, s);
+    TEST_ASSERT_TRUE(cursor_at_end(cursor));
+
+    cursor_close(cursor);
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_cursor_multiple_keys_in_order(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert keys: 10, 20, 30, 40, 50 */
+    for (int i = 1; i <= 5; i++) {
+        btree_insert(btree, i * 10, i * 100);
+    }
+
+    /* Create cursor and traverse */
+    Cursor* cursor = NULL;
+    cursor_create(btree, &cursor);
+
+    BTreeKey key;
+    BTreeValue value;
+
+    /* Key 10 */
+    TEST_ASSERT_FALSE(cursor_at_end(cursor));
+    cursor_get_key(cursor, &key);
+    cursor_get_value(cursor, &value);
+    TEST_ASSERT_EQUAL_INT64(10, key);
+    TEST_ASSERT_EQUAL_INT64(100, value);
+
+    /* Key 20 */
+    cursor_advance(cursor);
+    cursor_get_key(cursor, &key);
+    cursor_get_value(cursor, &value);
+    TEST_ASSERT_EQUAL_INT64(20, key);
+    TEST_ASSERT_EQUAL_INT64(200, value);
+
+    /* Key 30 */
+    cursor_advance(cursor);
+    cursor_get_key(cursor, &key);
+    cursor_get_value(cursor, &value);
+    TEST_ASSERT_EQUAL_INT64(30, key);
+    TEST_ASSERT_EQUAL_INT64(300, value);
+
+    /* Key 40 */
+    cursor_advance(cursor);
+    cursor_get_key(cursor, &key);
+    cursor_get_value(cursor, &value);
+    TEST_ASSERT_EQUAL_INT64(40, key);
+    TEST_ASSERT_EQUAL_INT64(400, value);
+
+    /* Key 50 */
+    cursor_advance(cursor);
+    cursor_get_key(cursor, &key);
+    cursor_get_value(cursor, &value);
+    TEST_ASSERT_EQUAL_INT64(50, key);
+    TEST_ASSERT_EQUAL_INT64(500, value);
+
+    /* End of tree */
+    Status s = cursor_advance(cursor);
+    TEST_ASSERT_EQUAL_INT(STATUS_NOT_FOUND, s);
+    TEST_ASSERT_TRUE(cursor_at_end(cursor));
+
+    cursor_close(cursor);
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_cursor_traverse_all_keys(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert 100 keys */
+    for (int i = 0; i < 100; i++) {
+        btree_insert(btree, i, i * 10);
+    }
+
+    /* Traverse with cursor and verify all keys */
+    Cursor* cursor = NULL;
+    cursor_create(btree, &cursor);
+
+    int count = 0;
+    while (!cursor_at_end(cursor)) {
+        BTreeKey key;
+        BTreeValue value;
+        cursor_get_key(cursor, &key);
+        cursor_get_value(cursor, &value);
+
+        TEST_ASSERT_EQUAL_INT64(count, key);
+        TEST_ASSERT_EQUAL_INT64(count * 10, value);
+
+        count++;
+        if (!cursor_at_end(cursor)) {
+            cursor_advance(cursor);
+        } else {
+            break;
+        }
+    }
+
+    TEST_ASSERT_EQUAL_INT(100, count);
+
+    cursor_close(cursor);
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_cursor_across_multiple_nodes(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert 500 keys to trigger multiple leaf splits */
+    for (int i = 0; i < 500; i++) {
+        btree_insert(btree, i, i * 2);
+    }
+
+    /* Traverse all keys with cursor */
+    Cursor* cursor = NULL;
+    cursor_create(btree, &cursor);
+
+    int count = 0;
+    BTreeKey prev_key = -1;
+    while (!cursor_at_end(cursor)) {
+        BTreeKey key;
+        BTreeValue value;
+        cursor_get_key(cursor, &key);
+        cursor_get_value(cursor, &value);
+
+        /* Verify sorted order */
+        TEST_ASSERT_TRUE(key > prev_key);
+        TEST_ASSERT_EQUAL_INT64(count, key);
+        TEST_ASSERT_EQUAL_INT64(count * 2, value);
+
+        prev_key = key;
+        count++;
+
+        if (count < 500) {
+            cursor_advance(cursor);
+        } else {
+            break;
+        }
+    }
+
+    TEST_ASSERT_EQUAL_INT(500, count);
+
+    cursor_close(cursor);
+    btree_close(btree);
+    pager_close(pager);
+}
+
+void test_cursor_with_unsorted_inserts(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    /* Insert keys in random order */
+    int keys[] = {50, 20, 80, 10, 60, 30, 90, 40, 70};
+    int n = sizeof(keys) / sizeof(keys[0]);
+
+    for (int i = 0; i < n; i++) {
+        btree_insert(btree, keys[i], keys[i] * 10);
+    }
+
+    /* Cursor should return keys in sorted order */
+    Cursor* cursor = NULL;
+    cursor_create(btree, &cursor);
+
+    int expected[] = {10, 20, 30, 40, 50, 60, 70, 80, 90};
+    int i = 0;
+    while (!cursor_at_end(cursor)) {
+        BTreeKey key;
+        BTreeValue value;
+        cursor_get_key(cursor, &key);
+        cursor_get_value(cursor, &value);
+
+        TEST_ASSERT_EQUAL_INT64(expected[i], key);
+        TEST_ASSERT_EQUAL_INT64(expected[i] * 10, value);
+
+        i++;
+        if (i < n) {
+            cursor_advance(cursor);
+        } else {
+            break;
+        }
+    }
+
+    TEST_ASSERT_EQUAL_INT(n, i);
+
+    cursor_close(cursor);
+    btree_close(btree);
+    pager_close(pager);
+}
+
+/* Error cases */
+void test_cursor_null_btree(void) {
+    Cursor* cursor = NULL;
+    Status s = cursor_create(NULL, &cursor);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+}
+
+void test_cursor_null_output(void) {
+    Pager* pager = NULL;
+    pager_open(TEST_DB_FILE, &pager);
+
+    BTree* btree = NULL;
+    btree_init(pager, &btree);
+
+    Status s = cursor_create(btree, NULL);
+    TEST_ASSERT_EQUAL_INT(STATUS_INVALID_ARGUMENT, s);
+
+    btree_close(btree);
+    pager_close(pager);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -900,6 +1177,16 @@ int main(void) {
     RUN_TEST(test_btree_insert_random_pattern);
     RUN_TEST(test_btree_cascading_splits);
     RUN_TEST(test_btree_insert_with_updates_large);
+
+    /* P1.16: B-tree cursor tests */
+    RUN_TEST(test_cursor_on_empty_tree);
+    RUN_TEST(test_cursor_single_key);
+    RUN_TEST(test_cursor_multiple_keys_in_order);
+    RUN_TEST(test_cursor_traverse_all_keys);
+    RUN_TEST(test_cursor_across_multiple_nodes);
+    RUN_TEST(test_cursor_with_unsorted_inserts);
+    RUN_TEST(test_cursor_null_btree);
+    RUN_TEST(test_cursor_null_output);
 
     return UNITY_END();
 }

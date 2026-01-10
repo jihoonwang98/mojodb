@@ -53,15 +53,16 @@ typedef u32 page_num_t;
 
 #define PAGE_HEADER_SIZE              8
 #define BTREE_NODE_HEADER_SIZE        6
+#define LEAF_NODE_SIBLING_SIZE        4   /* Next leaf pointer for cursor support */
 #define INTERNAL_NODE_HEADER_SIZE     4
-#define LEAF_NODE_HEADER_SIZE        14   /* PAGE_HEADER + BTREE_NODE_HEADER */
+#define LEAF_NODE_HEADER_SIZE        18   /* PAGE_HEADER + BTREE_NODE_HEADER + LEAF_NODE_SIBLING */
 #define INTERNAL_NODE_HEADER_TOTAL   18   /* PAGE_HEADER + BTREE_NODE_HEADER + INTERNAL_NODE_HEADER */
 
 /* ============================================================
  * Usable Space Constants
  * ============================================================ */
 
-#define LEAF_NODE_USABLE_SIZE       (PAGE_SIZE - LEAF_NODE_HEADER_SIZE)      /* 4082 bytes */
+#define LEAF_NODE_USABLE_SIZE       (PAGE_SIZE - LEAF_NODE_HEADER_SIZE)      /* 4078 bytes */
 #define INTERNAL_NODE_USABLE_SIZE   (PAGE_SIZE - INTERNAL_NODE_HEADER_TOTAL) /* 4078 bytes */
 
 /* ============================================================
@@ -164,6 +165,7 @@ typedef union {
     struct __attribute__((packed)) {
         PageHeader header;                  /* 8 bytes */
         BTreeNodeHeader btree_header;       /* 6 bytes */
+        page_num_t next_leaf;               /* 4 bytes - next leaf for cursor (P1.16) */
         u8 cell_pointers[PAGE_SIZE - LEAF_NODE_HEADER_SIZE];
     } table_leaf;
 

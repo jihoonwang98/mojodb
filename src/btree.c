@@ -53,6 +53,7 @@ Status btree_init(Pager* pager, BTree** btree_out) {
     page.table_leaf.btree_header.is_root = 1;
     page.table_leaf.btree_header.reserved = 0;
     page.table_leaf.btree_header.parent = INVALID_PAGE_NUM;
+    page.table_leaf.next_leaf = INVALID_PAGE_NUM;  /* No next leaf initially */
 
     /* Write root page to disk */
     s = pager_write_page(pager, root_page, &page);
@@ -415,6 +416,7 @@ static Status split_root_leaf(BTree* btree, Page* old_root, page_num_t old_root_
     left_leaf.generic.header.free_block_offset = 0;
     left_leaf.table_leaf.btree_header.is_root = 0;
     left_leaf.table_leaf.btree_header.parent = new_root_num;
+    left_leaf.table_leaf.next_leaf = right_leaf_num;  /* Link to right sibling */
 
     /* Create right leaf */
     Page right_leaf = {0};
@@ -424,6 +426,7 @@ static Status split_root_leaf(BTree* btree, Page* old_root, page_num_t old_root_
     right_leaf.generic.header.free_block_offset = 0;
     right_leaf.table_leaf.btree_header.is_root = 0;
     right_leaf.table_leaf.btree_header.parent = new_root_num;
+    right_leaf.table_leaf.next_leaf = INVALID_PAGE_NUM;  /* Rightmost leaf */
 
     /* Distribute cells */
     CellPointer* left_ptrs = (CellPointer*)(left_leaf.raw + LEAF_NODE_HEADER_SIZE);
@@ -666,6 +669,9 @@ static Status split_non_root_leaf(BTree* btree, page_num_t leaf_num,
     s = pager_read_page(btree->pager, leaf_num, &old_leaf);
     if (s != STATUS_SUCCESS) return s;
 
+    /* Save old next_leaf for linking */
+    page_num_t old_next_leaf = old_leaf.table_leaf.next_leaf;
+
     /* Allocate new right sibling */
     page_num_t right_sibling_num;
     s = pager_allocate_page(btree->pager, &right_sibling_num);
@@ -740,6 +746,7 @@ static Status split_non_root_leaf(BTree* btree, page_num_t leaf_num,
     left_leaf.generic.header.free_block_offset = 0;
     left_leaf.table_leaf.btree_header.is_root = 0;  /* Not root anymore */
     left_leaf.table_leaf.btree_header.parent = old_leaf.table_leaf.btree_header.parent;
+    left_leaf.table_leaf.next_leaf = right_sibling_num;  /* Link to right sibling */
 
     /* Create right leaf */
     Page right_leaf = {0};
@@ -749,6 +756,7 @@ static Status split_non_root_leaf(BTree* btree, page_num_t leaf_num,
     right_leaf.generic.header.free_block_offset = 0;
     right_leaf.table_leaf.btree_header.is_root = 0;
     right_leaf.table_leaf.btree_header.parent = old_leaf.table_leaf.btree_header.parent;
+    right_leaf.table_leaf.next_leaf = old_next_leaf;  /* Maintain linked list */
 
     /* Distribute cells */
     CellPointer* left_ptrs = (CellPointer*)(left_leaf.raw + LEAF_NODE_HEADER_SIZE);
@@ -1116,4 +1124,255 @@ Status btree_insert(BTree* btree, BTreeKey key, BTreeValue value) {
         /* Invalid page type */
         return STATUS_CORRUPTION;
     }
+}
+
+/* ============================================================
+ * Cursor Implementation (P1.16)
+ * ============================================================ */
+
+/*
+ * Helper: Find the leftmost leaf node
+ *
+ * Traverses the tree from root to the leftmost leaf.
+ *
+ * @param btree  B-tree instance
+ * @return       Page number of leftmost leaf, or INVALID_PAGE_NUM if empty
+ */
+static page_num_t find_leftmost_leaf(BTree* btree) {
+    page_num_t current = btree->root_page_num;
+
+    while (true) {
+        Page page;
+        Status s = pager_read_page(btree->pager, current, &page);
+        if (s != STATUS_SUCCESS) {
+            return INVALID_PAGE_NUM;
+        }
+
+        if (page.generic.header.page_type == PAGE_TYPE_TABLE_LEAF) {
+            return current;
+        }
+
+        /* Internal node - follow leftmost child */
+        if (page.generic.header.cell_count == 0) {
+            /* Empty internal node - shouldn't happen */
+            return INVALID_PAGE_NUM;
+        }
+
+        CellPointer* ptrs = (CellPointer*)(page.raw + INTERNAL_NODE_HEADER_TOTAL);
+        InternalCell* first_cell = (InternalCell*)(page.raw + ptrs[0]);
+        current = first_cell->left_child;
+    }
+}
+
+/*
+ * Create a cursor pointing to the start of the B-tree
+ *
+ * Initializes a cursor positioned at the first (leftmost) key.
+ * If the tree is empty, the cursor is positioned at end.
+ *
+ * @param btree       B-tree instance
+ * @param cursor_out  Output pointer for created cursor
+ * @return            STATUS_SUCCESS or error code
+ */
+Status cursor_create(BTree* btree, Cursor** cursor_out) {
+    if (!btree || !cursor_out) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Allocate cursor */
+    Cursor* cursor = malloc(sizeof(Cursor));
+    if (!cursor) {
+        return STATUS_NO_MEMORY;
+    }
+
+    cursor->btree = btree;
+    cursor->cell_index = 0;
+
+    /* Find leftmost leaf */
+    page_num_t leftmost = find_leftmost_leaf(btree);
+    if (leftmost == INVALID_PAGE_NUM) {
+        /* Empty tree */
+        cursor->at_end = true;
+        cursor->current_page = INVALID_PAGE_NUM;
+    } else {
+        /* Check if leaf has any cells */
+        Page page;
+        Status s = pager_read_page(btree->pager, leftmost, &page);
+        if (s != STATUS_SUCCESS) {
+            free(cursor);
+            return s;
+        }
+
+        cursor->current_page = leftmost;
+        if (page.generic.header.cell_count == 0) {
+            cursor->at_end = true;
+        } else {
+            cursor->at_end = false;
+        }
+    }
+
+    *cursor_out = cursor;
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Advance cursor to the next key
+ *
+ * Moves the cursor to the next key in sorted order.
+ * If already at the last key, sets cursor to end.
+ *
+ * @param cursor  Cursor to advance
+ * @return        STATUS_SUCCESS or STATUS_NOT_FOUND if at end
+ */
+Status cursor_advance(Cursor* cursor) {
+    if (!cursor) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    if (cursor->at_end) {
+        return STATUS_NOT_FOUND;
+    }
+
+    /* Read current page */
+    Page page;
+    Status s = pager_read_page(cursor->btree->pager, cursor->current_page, &page);
+    if (s != STATUS_SUCCESS) {
+        return s;
+    }
+
+    /* Move to next cell */
+    cursor->cell_index++;
+
+    /* Check if we've reached the end of this page */
+    if (cursor->cell_index >= page.generic.header.cell_count) {
+        /* Move to next leaf */
+        page_num_t next_leaf = page.table_leaf.next_leaf;
+        if (next_leaf == INVALID_PAGE_NUM) {
+            /* No more leaves - we're at the end */
+            cursor->at_end = true;
+            return STATUS_NOT_FOUND;
+        }
+
+        /* Move to next leaf */
+        cursor->current_page = next_leaf;
+        cursor->cell_index = 0;
+
+        /* Check if next leaf has cells (shouldn't be empty, but check anyway) */
+        Page next_page;
+        s = pager_read_page(cursor->btree->pager, next_leaf, &next_page);
+        if (s != STATUS_SUCCESS) {
+            return s;
+        }
+
+        if (next_page.generic.header.cell_count == 0) {
+            cursor->at_end = true;
+            return STATUS_NOT_FOUND;
+        }
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Get the key at the current cursor position
+ *
+ * Returns the key the cursor is currently pointing to.
+ *
+ * @param cursor   Cursor instance
+ * @param key_out  Output pointer for key
+ * @return         STATUS_SUCCESS or STATUS_NOT_FOUND if at end
+ */
+Status cursor_get_key(Cursor* cursor, BTreeKey* key_out) {
+    if (!cursor || !key_out) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    if (cursor->at_end) {
+        return STATUS_NOT_FOUND;
+    }
+
+    /* Read current page */
+    Page page;
+    Status s = pager_read_page(cursor->btree->pager, cursor->current_page, &page);
+    if (s != STATUS_SUCCESS) {
+        return s;
+    }
+
+    /* Get cell pointer */
+    CellPointer* ptrs = (CellPointer*)(page.raw + LEAF_NODE_HEADER_SIZE);
+    CellPointer cell_ptr = ptrs[cursor->cell_index];
+
+    /* Get cell */
+    LeafCell* cell = (LeafCell*)(page.raw + cell_ptr);
+    *key_out = cell->key;
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Get the value at the current cursor position
+ *
+ * Returns the value the cursor is currently pointing to.
+ *
+ * @param cursor     Cursor instance
+ * @param value_out  Output pointer for value
+ * @return           STATUS_SUCCESS or STATUS_NOT_FOUND if at end
+ */
+Status cursor_get_value(Cursor* cursor, BTreeValue* value_out) {
+    if (!cursor || !value_out) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    if (cursor->at_end) {
+        return STATUS_NOT_FOUND;
+    }
+
+    /* Read current page */
+    Page page;
+    Status s = pager_read_page(cursor->btree->pager, cursor->current_page, &page);
+    if (s != STATUS_SUCCESS) {
+        return s;
+    }
+
+    /* Get cell pointer */
+    CellPointer* ptrs = (CellPointer*)(page.raw + LEAF_NODE_HEADER_SIZE);
+    CellPointer cell_ptr = ptrs[cursor->cell_index];
+
+    /* Get cell */
+    LeafCell* cell = (LeafCell*)(page.raw + cell_ptr);
+    *value_out = cell->value;
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Check if cursor is at end
+ *
+ * Returns true if the cursor is past the last key.
+ *
+ * @param cursor  Cursor instance
+ * @return        true if at end, false otherwise
+ */
+bool cursor_at_end(Cursor* cursor) {
+    if (!cursor) {
+        return true;
+    }
+    return cursor->at_end;
+}
+
+/*
+ * Close a cursor and free resources
+ *
+ * Releases memory associated with the cursor.
+ *
+ * @param cursor  Cursor to close
+ * @return        STATUS_SUCCESS or error code
+ */
+Status cursor_close(Cursor* cursor) {
+    if (!cursor) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    free(cursor);
+    return STATUS_SUCCESS;
 }

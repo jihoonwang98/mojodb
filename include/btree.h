@@ -85,10 +85,10 @@ typedef struct __attribute__((packed)) {
 /*
  * Leaf Node Capacity
  *
- * Available space: LEAF_NODE_USABLE_SIZE = 4082 bytes
+ * Available space: LEAF_NODE_USABLE_SIZE = 4078 bytes (P1.16: -4 for next_leaf)
  * Each cell: LEAF_CELL_SIZE = 16 bytes
  * Each cell pointer: CELL_POINTER_SIZE = 2 bytes
- * Max cells: 4082 / (16 + 2) = 226 cells
+ * Max cells: 4078 / (16 + 2) = 226 cells
  *
  * Formula: N cells need N*16 bytes (data) + N*2 bytes (pointers) = N*18 bytes
  */
@@ -160,6 +160,23 @@ typedef struct {
     Pager* pager;                /* Pager for disk I/O and buffering */
     page_num_t root_page_num;    /* Page number of root node */
 } BTree;
+
+/* ============================================================
+ * Cursor Structure (P1.16)
+ * ============================================================ */
+
+/*
+ * B-tree Cursor
+ *
+ * Provides sequential access to B-tree keys in sorted order.
+ * Maintains current position in the tree for iteration.
+ */
+typedef struct {
+    BTree* btree;              /* Associated B-tree */
+    page_num_t current_page;   /* Current leaf page number */
+    u16 cell_index;            /* Index of current cell in page */
+    bool at_end;               /* True if cursor is past last key */
+} Cursor;
 
 /* ============================================================
  * B-tree Operations (to be implemented in P1.11+)
@@ -234,6 +251,75 @@ Status btree_insert(BTree* btree, BTreeKey key, BTreeValue value);
  * @return       STATUS_SUCCESS or STATUS_NOT_FOUND
  */
 Status btree_delete(BTree* btree, BTreeKey key);
+
+/* ============================================================
+ * Cursor Operations (P1.16)
+ * ============================================================ */
+
+/*
+ * Create a cursor pointing to the start of the B-tree
+ *
+ * Initializes a cursor positioned at the first (leftmost) key.
+ * If the tree is empty, the cursor is positioned at end.
+ *
+ * @param btree       B-tree instance
+ * @param cursor_out  Output pointer for created cursor
+ * @return            STATUS_SUCCESS or error code
+ */
+Status cursor_create(BTree* btree, Cursor** cursor_out);
+
+/*
+ * Advance cursor to the next key
+ *
+ * Moves the cursor to the next key in sorted order.
+ * If already at the last key, sets cursor to end.
+ *
+ * @param cursor  Cursor to advance
+ * @return        STATUS_SUCCESS or STATUS_NOT_FOUND if at end
+ */
+Status cursor_advance(Cursor* cursor);
+
+/*
+ * Get the key at the current cursor position
+ *
+ * Returns the key the cursor is currently pointing to.
+ *
+ * @param cursor   Cursor instance
+ * @param key_out  Output pointer for key
+ * @return         STATUS_SUCCESS or STATUS_NOT_FOUND if at end
+ */
+Status cursor_get_key(Cursor* cursor, BTreeKey* key_out);
+
+/*
+ * Get the value at the current cursor position
+ *
+ * Returns the value the cursor is currently pointing to.
+ *
+ * @param cursor     Cursor instance
+ * @param value_out  Output pointer for value
+ * @return           STATUS_SUCCESS or STATUS_NOT_FOUND if at end
+ */
+Status cursor_get_value(Cursor* cursor, BTreeValue* value_out);
+
+/*
+ * Check if cursor is at end
+ *
+ * Returns true if the cursor is past the last key.
+ *
+ * @param cursor  Cursor instance
+ * @return        true if at end, false otherwise
+ */
+bool cursor_at_end(Cursor* cursor);
+
+/*
+ * Close a cursor and free resources
+ *
+ * Releases memory associated with the cursor.
+ *
+ * @param cursor  Cursor to close
+ * @return        STATUS_SUCCESS or error code
+ */
+Status cursor_close(Cursor* cursor);
 
 /* ============================================================
  * Compile-time Validation
