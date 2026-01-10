@@ -50,8 +50,24 @@ test: $(TEST_BINS)
 	done
 	@echo "All tests passed."
 
+# Run all tests with valgrind
+valgrind: $(TEST_BINS)
+	@echo "Running tests with valgrind..."
+	@for test in $(TEST_BINS); do \
+		echo ""; \
+		echo "=== Valgrind: $$test ==="; \
+		valgrind --leak-check=full \
+		         --show-leak-kinds=all \
+		         --track-origins=yes \
+		         --error-exitcode=1 \
+		         --suppressions=tests/valgrind.supp \
+		         $$test || exit 1; \
+	done
+	@echo ""
+	@echo "All tests passed with no memory leaks!"
+
 # Clean build artifacts
 clean:
 	rm -rf $(BUILD_DIR)/*
 
-.PHONY: all test clean
+.PHONY: all test clean valgrind

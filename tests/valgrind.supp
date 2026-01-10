@@ -1,0 +1,10 @@
+# Valgrind suppression file for MojoDB
+# This file contains suppressions for known false positives
+
+# Example suppression (add as needed):
+# {
+#    <name_of_suppression>
+#    Memcheck:Leak
+#    fun:malloc
+#    fun:some_library_function
+# }
