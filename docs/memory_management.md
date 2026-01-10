@@ -1,17 +1,17 @@
-# MojoDB Memory Management Guide
+# MojoDB 메모리 관리 가이드
 
-## Overview
+## 개요
 
-This document describes the memory management patterns and best practices used in MojoDB Phase 1 (Pager and B-tree Storage Engine).
+이 문서는 MojoDB Phase 1(Pager 및 B-tree 스토리지 엔진)에서 사용되는 메모리 관리 패턴과 모범 사례를 설명합니다.
 
-## Memory Management Verification
+## 메모리 관리 검증
 
-All code has been verified to be **memory leak-free** using Valgrind 3.18.1:
-- **Zero memory leaks** across all test suites
-- **Zero invalid memory accesses**
-- **All allocated memory properly freed**
+모든 코드는 Valgrind 3.18.1을 사용하여 **메모리 누수가 없음**이 검증되었습니다:
+- **모든 테스트 스위트에서 메모리 누수 0건**
+- **잘못된 메모리 접근 0건**
+- **할당된 모든 메모리가 올바르게 해제됨**
 
-### Valgrind Test Results
+### Valgrind 테스트 결과
 
 ```
 Test Suite          | Allocations | Frees | Result
@@ -24,127 +24,127 @@ test_persistence    | 129         | 129   | ✓ PASS
 TOTAL               | 472         | 472   | ✓ PASS
 ```
 
-## Memory Management Patterns
+## 메모리 관리 패턴
 
-### 1. Pager Layer (`src/pager.c`)
+### 1. Pager 계층 (`src/pager.c`)
 
-#### Initialization Pattern
+#### 초기화 패턴
 ```c
-// Allocation
+// 할당
 Pager* pager;
 pager_open("database.db", &pager);
 
-// Always check return status
+// 항상 반환 상태 확인
 if (status != DB_SUCCESS) {
-    // Handle error - no cleanup needed if open failed
+    // 에러 처리 - open 실패 시 cleanup 불필요
 }
 
-// Cleanup
-pager_close(pager);  // Frees all resources
+// 정리
+pager_close(pager);  // 모든 리소스 해제
 ```
 
-**Key Points:**
-- `pager_open()` allocates the Pager structure and initializes buffer pool
-- `pager_close()` writes dirty pages, closes file descriptor, destroys buffer pool, and frees Pager
-- Always call `pager_close()` even if operations fail after successful open
+**핵심 포인트:**
+- `pager_open()`은 Pager 구조체를 할당하고 버퍼 풀을 초기화합니다
+- `pager_close()`는 더티 페이지를 기록하고, 파일 디스크립터를 닫고, 버퍼 풀을 파괴하며, Pager를 해제합니다
+- open 성공 후 작업 실패 시에도 반드시 `pager_close()`를 호출해야 합니다
 
-#### Page Memory
-- Pages are allocated in the buffer pool only (not individually)
-- Buffer pool manages page lifecycle automatically
-- No manual page allocation/deallocation needed by users
+#### 페이지 메모리
+- 페이지는 버퍼 풀에서만 할당됩니다(개별 할당 없음)
+- 버퍼 풀이 페이지 생명주기를 자동으로 관리합니다
+- 사용자가 수동으로 페이지를 할당/해제할 필요가 없습니다
 
 ### 2. Buffer Pool (`src/buffer_pool.c`)
 
-#### Lifecycle
+#### 생명주기
 ```c
 BufferPool* pool;
 buffer_pool_init(pager, BUFFER_POOL_SIZE, &pool);
 
-// Use pool...
+// pool 사용...
 
-buffer_pool_destroy(pool);  // Flushes dirty pages and frees all memory
+buffer_pool_destroy(pool);  // 더티 페이지 flush 및 모든 메모리 해제
 ```
 
-**Key Points:**
-- `buffer_pool_init()` allocates the pool structure and page array
-- Pages are allocated on-demand during `buffer_pool_get_page()`
-- `buffer_pool_destroy()` flushes all dirty pages before freeing
-- LRU eviction automatically manages memory within pool size limit
-- Pinned pages are not evicted (prevents use-after-free)
+**핵심 포인트:**
+- `buffer_pool_init()`은 풀 구조체와 페이지 배열을 할당합니다
+- 페이지는 `buffer_pool_get_page()` 호출 시 on-demand로 할당됩니다
+- `buffer_pool_destroy()`는 해제 전에 모든 더티 페이지를 flush합니다
+- LRU eviction이 풀 크기 제한 내에서 메모리를 자동으로 관리합니다
+- 핀된 페이지는 evict되지 않습니다(use-after-free 방지)
 
-#### Memory Ownership
-- Buffer pool **owns** all Page structures
-- Callers receive **pointers** to pages, not ownership
-- Pages are automatically freed during eviction or pool destruction
-- **Never** manually free a page returned by `buffer_pool_get_page()`
+#### 메모리 소유권
+- 버퍼 풀이 모든 Page 구조체를 **소유**합니다
+- 호출자는 페이지에 대한 **포인터**만 받으며 소유권은 없습니다
+- 페이지는 eviction 또는 풀 파괴 시 자동으로 해제됩니다
+- `buffer_pool_get_page()`가 반환한 페이지를 **절대** 수동으로 해제하지 마세요
 
-### 3. B-tree Layer (`src/btree.c`)
+### 3. B-tree 계층 (`src/btree.c`)
 
-#### Lifecycle
+#### 생명주기
 ```c
-// New B-tree
+// 새로운 B-tree
 BTree* btree;
 btree_init(pager, &btree);
 
-// Existing B-tree
+// 기존 B-tree
 BTree* btree;
 btree_open(pager, root_page_num, &btree);
 
-// Always cleanup
-btree_close(btree);  // Frees B-tree structure only
-pager_close(pager);  // Frees all pages and file resources
+// 항상 정리
+btree_close(btree);  // B-tree 구조체만 해제
+pager_close(pager);  // 모든 페이지 및 파일 리소스 해제
 ```
 
-**Key Points:**
-- `btree_init()` allocates BTree structure and creates root page
-- `btree_open()` allocates BTree structure for existing tree
-- `btree_close()` only frees the BTree structure itself
-- Pages are owned by buffer pool, freed via `pager_close()`
-- **Correct cleanup order**: btree_close() → pager_close()
+**핵심 포인트:**
+- `btree_init()`은 BTree 구조체를 할당하고 root 페이지를 생성합니다
+- `btree_open()`은 기존 트리를 위한 BTree 구조체를 할당합니다
+- `btree_close()`는 BTree 구조체 자체만 해제합니다
+- 페이지는 버퍼 풀이 소유하며 `pager_close()`를 통해 해제됩니다
+- **올바른 정리 순서**: btree_close() → pager_close()
 
-#### Cursor Memory
+#### Cursor 메모리
 ```c
 Cursor* cursor;
 cursor_init(btree, &cursor);
 
-// Use cursor...
+// cursor 사용...
 
-cursor_destroy(cursor);  // Frees cursor structure
+cursor_destroy(cursor);  // cursor 구조체 해제
 ```
 
-**Key Points:**
-- `cursor_init()` allocates Cursor structure
-- Cursor holds references to pages but doesn't own them
-- `cursor_destroy()` only frees Cursor itself
-- Pages remain valid as long as BTree/Pager are open
+**핵심 포인트:**
+- `cursor_init()`은 Cursor 구조체를 할당합니다
+- Cursor는 페이지에 대한 참조를 보유하지만 소유하지는 않습니다
+- `cursor_destroy()`는 Cursor 자체만 해제합니다
+- BTree/Pager가 열려 있는 동안 페이지는 유효합니다
 
-### 4. Common Patterns
+### 4. 공통 패턴
 
-#### Output Parameter Pattern
-All `init()`/`open()` functions use output parameters:
+#### 출력 매개변수 패턴
+모든 `init()`/`open()` 함수는 출력 매개변수를 사용합니다:
 ```c
-// Correct usage
+// 올바른 사용법
 MyStruct* ptr;
 db_status_t status = my_struct_init(&ptr);
 if (status != DB_SUCCESS) {
-    // ptr is NULL, no cleanup needed
+    // ptr은 NULL, cleanup 불필요
     return status;
 }
 
-// Use ptr...
+// ptr 사용...
 
 my_struct_destroy(ptr);
 ```
 
-**Why?**
-- Consistent API across all modules
-- Clear ownership transfer
-- NULL on failure (no cleanup needed)
-- Status code for error handling
+**이유는?**
+- 모든 모듈에서 일관된 API
+- 명확한 소유권 이전
+- 실패 시 NULL (cleanup 불필요)
+- 에러 처리를 위한 상태 코드
 
-#### Cleanup on Error
+#### 에러 시 정리
 ```c
-// Example: Complex initialization
+// 예제: 복잡한 초기화
 Pager* pager = NULL;
 BTree* btree = NULL;
 Cursor* cursor = NULL;
@@ -161,7 +161,7 @@ if (cursor_init(btree, &cursor) != DB_SUCCESS) {
     goto cleanup;
 }
 
-// Use resources...
+// 리소스 사용...
 
 cleanup:
     if (cursor) cursor_destroy(cursor);
@@ -169,33 +169,33 @@ cleanup:
     if (pager) pager_close(pager);
 ```
 
-**Key Points:**
-- Always initialize pointers to NULL
-- Use goto for centralized cleanup
-- NULL-safe cleanup functions
-- Cleanup in reverse order of allocation
+**핵심 포인트:**
+- 항상 포인터를 NULL로 초기화
+- 중앙집중식 cleanup을 위해 goto 사용
+- NULL-safe cleanup 함수
+- 할당의 역순으로 정리
 
-### 5. File Descriptors
+### 5. 파일 디스크립터
 
-#### Pager File Management
-- File descriptor opened in `pager_open()`
-- Automatically closed in `pager_close()`
-- **No file descriptor leaks** verified by Valgrind
+#### Pager 파일 관리
+- 파일 디스크립터는 `pager_open()`에서 열립니다
+- `pager_close()`에서 자동으로 닫힙니다
+- Valgrind로 **파일 디스크립터 누수 없음** 검증 완료
 
-#### Best Practices
-- Always call `pager_close()` before program exit
-- Don't close file descriptor manually
-- Check return status of file operations
+#### 모범 사례
+- 프로그램 종료 전에 항상 `pager_close()` 호출
+- 파일 디스크립터를 수동으로 닫지 마세요
+- 파일 작업의 반환 상태를 확인하세요
 
-## Testing for Memory Leaks
+## 메모리 누수 테스트
 
-### Running Valgrind
+### Valgrind 실행
 
 ```bash
-# Run all tests with memory leak detection
+# 메모리 누수 감지를 포함한 모든 테스트 실행
 make valgrind
 
-# Run specific test
+# 특정 테스트 실행
 valgrind --leak-check=full \
          --show-leak-kinds=all \
          --track-origins=yes \
@@ -203,9 +203,9 @@ valgrind --leak-check=full \
          build/test_btree
 ```
 
-### Interpreting Results
+### 결과 해석
 
-**Good Result:**
+**정상 결과:**
 ```
 HEAP SUMMARY:
     in use at exit: 0 bytes in 0 blocks
@@ -216,33 +216,33 @@ All heap blocks were freed -- no leaks are possible
 ERROR SUMMARY: 0 errors from 0 contexts
 ```
 
-**Bad Result (Example):**
+**비정상 결과 (예시):**
 ```
 HEAP SUMMARY:
-    in use at exit: 4,096 bytes in 1 blocks    ← LEAK!
-  total heap usage: 10 allocs, 9 frees          ← MISMATCH!
+    in use at exit: 4,096 bytes in 1 blocks    ← 누수!
+  total heap usage: 10 allocs, 9 frees          ← 불일치!
 
-definitely lost: 4,096 bytes in 1 blocks       ← PROBLEM!
+definitely lost: 4,096 bytes in 1 blocks       ← 문제!
 ```
 
-## Common Pitfalls and Solutions
+## 흔한 함정과 해결책
 
-### 1. Early Return Without Cleanup
+### 1. 정리 없이 조기 반환
 ```c
-// ❌ BAD
+// ❌ 나쁜 예
 db_status_t process_data(const char* filename) {
     Pager* pager;
     pager_open(filename, &pager);
 
     if (some_condition) {
-        return DB_ERROR;  // LEAK! pager not closed
+        return DB_ERROR;  // 누수! pager가 닫히지 않음
     }
 
     pager_close(pager);
     return DB_SUCCESS;
 }
 
-// ✓ GOOD
+// ✓ 좋은 예
 db_status_t process_data(const char* filename) {
     Pager* pager = NULL;
     db_status_t status = DB_SUCCESS;
@@ -262,92 +262,92 @@ cleanup:
 }
 ```
 
-### 2. Double Free
+### 2. 이중 해제 (Double Free)
 ```c
-// ❌ BAD
+// ❌ 나쁜 예
 Page* page = buffer_pool_get_page(pool, 1);
-free(page);  // WRONG! Pool owns this memory
+free(page);  // 잘못됨! 풀이 이 메모리를 소유함
 
-// ✓ GOOD
+// ✓ 좋은 예
 Page* page = buffer_pool_get_page(pool, 1);
-// Use page...
-// No manual free - pool handles it
+// page 사용...
+// 수동 해제 불필요 - 풀이 처리함
 ```
 
-### 3. Use After Free
+### 3. 해제 후 사용 (Use After Free)
 ```c
-// ❌ BAD
+// ❌ 나쁜 예
 Pager* pager;
 pager_open("db.db", &pager);
 Page* page = buffer_pool_get_page(pager->pool, 1);
-pager_close(pager);  // Destroys pool and page
-page->data[0] = 'x'; // USE AFTER FREE!
+pager_close(pager);  // 풀과 페이지 파괴
+page->data[0] = 'x'; // 해제 후 사용!
 
-// ✓ GOOD
+// ✓ 좋은 예
 Pager* pager;
 pager_open("db.db", &pager);
 Page* page = buffer_pool_get_page(pager->pool, 1);
-// Use page...
-pager_close(pager);  // Close after done with all pages
+// page 사용...
+pager_close(pager);  // 모든 페이지 사용 완료 후 닫기
 ```
 
-### 4. Forgetting to Close
+### 4. 닫기 잊어버림
 ```c
-// ❌ BAD - Multiple opens without close
+// ❌ 나쁜 예 - 닫기 없이 여러 번 열기
 for (int i = 0; i < 100; i++) {
     Pager* pager;
     pager_open("db.db", &pager);
-    // Forgot pager_close() - 100 leaks!
+    // pager_close() 잊음 - 100건의 누수!
 }
 
-// ✓ GOOD
+// ✓ 좋은 예
 for (int i = 0; i < 100; i++) {
     Pager* pager;
     pager_open("db.db", &pager);
-    // ... use pager ...
+    // ... pager 사용 ...
     pager_close(pager);
 }
 ```
 
-## Memory Ownership Summary
+## 메모리 소유권 요약
 
-| Module        | Allocates           | Owns           | Frees              |
-|---------------|---------------------|----------------|--------------------|
-| Pager         | Pager struct        | Pager, BufferPool | pager_close()    |
-| BufferPool    | Pool, Page array    | All Pages      | buffer_pool_destroy() |
-| BTree         | BTree struct        | BTree only     | btree_close()      |
-| Cursor        | Cursor struct       | Cursor only    | cursor_destroy()   |
+| 모듈          | 할당                | 소유           | 해제                  |
+|---------------|---------------------|----------------|----------------------|
+| Pager         | Pager 구조체        | Pager, BufferPool | pager_close()     |
+| BufferPool    | Pool, Page 배열     | 모든 Page      | buffer_pool_destroy() |
+| BTree         | BTree 구조체        | BTree만        | btree_close()        |
+| Cursor        | Cursor 구조체       | Cursor만       | cursor_destroy()     |
 
-**General Rule:** The module that allocates a structure is responsible for freeing it.
+**일반 원칙:** 구조체를 할당한 모듈이 해제할 책임이 있습니다.
 
-**Exception:** Pages are allocated by BufferPool but used by all modules. BufferPool maintains ownership.
+**예외:** Page는 BufferPool이 할당하지만 모든 모듈에서 사용됩니다. BufferPool이 소유권을 유지합니다.
 
-## Continuous Integration
+## 지속적 통합 (CI)
 
-### Adding to CI Pipeline
+### CI 파이프라인에 추가
 ```bash
-# Add to your CI script
+# CI 스크립트에 추가
 make clean
 make all
 make test
-make valgrind  # Fails if any leaks detected
+make valgrind  # 누수 감지 시 실패
 ```
 
-The `valgrind` target returns exit code 1 if any memory errors are detected, making it suitable for automated testing.
+`valgrind` 타겟은 메모리 오류가 감지되면 exit code 1을 반환하므로 자동화된 테스트에 적합합니다.
 
-## Conclusion
+## 결론
 
-MojoDB Phase 1 demonstrates **excellent memory management**:
-- ✅ Zero memory leaks
-- ✅ Zero invalid accesses
-- ✅ Consistent ownership patterns
-- ✅ Safe error handling
-- ✅ Comprehensive test coverage
+MojoDB Phase 1은 **뛰어난 메모리 관리**를 보여줍니다:
+- ✅ 메모리 누수 0건
+- ✅ 잘못된 접근 0건
+- ✅ 일관된 소유권 패턴
+- ✅ 안전한 에러 처리
+- ✅ 포괄적인 테스트 커버리지
 
-Following these patterns ensures robust and leak-free code as the project grows.
+이러한 패턴을 따르면 프로젝트가 성장함에 따라 견고하고 누수 없는 코드를 보장할 수 있습니다.
 
 ---
 
-**Last Updated:** 2026-01-10
-**Valgrind Version:** 3.18.1
-**Test Coverage:** 95 unit tests across 4 test suites
+**최종 업데이트:** 2026-01-10
+**Valgrind 버전:** 3.18.1
+**테스트 커버리지:** 4개 테스트 스위트의 95개 단위 테스트
