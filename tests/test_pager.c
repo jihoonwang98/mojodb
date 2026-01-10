@@ -13,14 +13,14 @@ void test_pager_structures_defined(void) {
 
 void test_page_constants(void) {
     TEST_ASSERT_TRUE(PAGE_SIZE == 4096);
-    TEST_ASSERT_TRUE(LEAF_NODE_HEADER_SIZE == 14);
+    TEST_ASSERT_TRUE(LEAF_NODE_HEADER_SIZE == 18);  /* Updated in P1.16 (added next_leaf) */
     TEST_ASSERT_TRUE(INTERNAL_NODE_HEADER_TOTAL == 18);
 }
 
 void test_assert_equal_macros(void) {
     /* TEST_ASSERT_EQUAL_INT 테스트 */
     TEST_ASSERT_EQUAL_INT(4096, PAGE_SIZE);
-    TEST_ASSERT_EQUAL_INT(14, LEAF_NODE_HEADER_SIZE);
+    TEST_ASSERT_EQUAL_INT(18, LEAF_NODE_HEADER_SIZE);  /* Updated in P1.16 (added next_leaf) */
     TEST_ASSERT_EQUAL_INT(18, INTERNAL_NODE_HEADER_TOTAL);
 
     /* TEST_ASSERT_EQUAL_UINT 테스트 */
