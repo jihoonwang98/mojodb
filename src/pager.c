@@ -133,11 +133,23 @@ Status pager_close(Pager* pager) {
     }
 
     /* Destroy buffer pool (flushes dirty pages) (P1.9) */
+    Status s = STATUS_SUCCESS;
     if (pager->buffer_pool) {
-        Status s = buffer_pool_destroy(pager->buffer_pool);
+        s = buffer_pool_destroy(pager->buffer_pool);
         if (s != STATUS_SUCCESS) {
             /* Continue cleanup even if buffer pool destroy fails */
         }
+    }
+
+    /* Update metadata page before closing (after buffer pool flush) */
+    Page meta;
+    s = _pager_read_page_internal(pager, 0, &meta);
+    if (s == STATUS_SUCCESS) {
+        meta.metadata.page_count = pager->page_count;
+        meta.metadata.freelist_head = pager->freelist_head;
+        meta.metadata.freelist_count = pager->freelist_count;
+
+        _pager_write_page_internal(pager, 0, &meta);
     }
 
     /* Close file descriptor */

@@ -65,6 +65,22 @@ Status btree_init(Pager* pager, BTree** btree_out) {
         return s;
     }
 
+    /* Update metadata page with root page number */
+    Page meta;
+    s = pager_read_page(pager, 0, &meta);
+    if (s != STATUS_SUCCESS) {
+        free(btree);
+        return s;
+    }
+
+    meta.metadata.first_table_root = root_page;
+
+    s = pager_write_page(pager, 0, &meta);
+    if (s != STATUS_SUCCESS) {
+        free(btree);
+        return s;
+    }
+
     /* Initialize BTree structure */
     btree->pager = pager;
     btree->root_page_num = root_page;
@@ -119,6 +135,22 @@ Status btree_open(Pager* pager, page_num_t root_page_num, BTree** btree_out) {
 Status btree_close(BTree* btree) {
     if (!btree) {
         return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Update metadata page with current root page number */
+    Page meta;
+    Status s = pager_read_page(btree->pager, 0, &meta);
+    if (s != STATUS_SUCCESS) {
+        free(btree);
+        return s;
+    }
+
+    meta.metadata.first_table_root = btree->root_page_num;
+
+    s = pager_write_page(btree->pager, 0, &meta);
+    if (s != STATUS_SUCCESS) {
+        free(btree);
+        return s;
     }
 
     /* Note: We don't close the pager here, as it may be shared
