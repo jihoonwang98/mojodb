@@ -22,6 +22,9 @@ TEST_INCLUDES = $(INCLUDES) -I$(UNITY_DIR)
 TEST_SRCS = $(wildcard $(TEST_DIR)/test_*.c)
 TEST_BINS = $(TEST_SRCS:$(TEST_DIR)/%.c=$(BUILD_DIR)/%)
 
+# Demo program
+DEMO_BIN = $(BUILD_DIR)/demo_phase1
+
 # Default target
 all: $(BUILD_DIR) $(OBJS)
 	@echo "Build complete."
@@ -41,6 +44,21 @@ $(UNITY_OBJ): $(UNITY_DIR)/unity.c | $(BUILD_DIR)
 # Compile and link test executables
 $(BUILD_DIR)/test_%: $(TEST_DIR)/test_%.c $(OBJS) $(UNITY_OBJ) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(TEST_INCLUDES) $< $(OBJS) $(UNITY_OBJ) -o $@
+
+# Compile and link demo program
+# Exclude demo_phase1.o from OBJS to avoid duplicate main
+DEMO_OBJS = $(filter-out $(BUILD_DIR)/demo_phase1.o, $(OBJS))
+$(DEMO_BIN): $(SRC_DIR)/demo_phase1.c $(DEMO_OBJS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(INCLUDES) $< $(DEMO_OBJS) -o $@
+
+# Build demo program
+demo: $(DEMO_BIN)
+	@echo "Demo program built: $(DEMO_BIN)"
+
+# Run demo program
+run-demo: $(DEMO_BIN)
+	@echo "Running Phase 1 demo..."
+	@$(DEMO_BIN)
 
 # Run all tests
 test: $(TEST_BINS)
@@ -70,4 +88,4 @@ valgrind: $(TEST_BINS)
 clean:
 	rm -rf $(BUILD_DIR)/*
 
-.PHONY: all test clean valgrind
+.PHONY: all test clean valgrind demo run-demo
