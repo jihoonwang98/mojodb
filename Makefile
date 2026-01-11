@@ -42,8 +42,10 @@ $(UNITY_OBJ): $(UNITY_DIR)/unity.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -I$(UNITY_DIR) -c $< -o $@
 
 # Compile and link test executables
-$(BUILD_DIR)/test_%: $(TEST_DIR)/test_%.c $(OBJS) $(UNITY_OBJ) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(TEST_INCLUDES) $< $(OBJS) $(UNITY_OBJ) -o $@
+# Exclude demo_phase1.o to avoid duplicate main
+TEST_OBJS = $(filter-out $(BUILD_DIR)/demo_phase1.o, $(OBJS))
+$(BUILD_DIR)/test_%: $(TEST_DIR)/test_%.c $(TEST_OBJS) $(UNITY_OBJ) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(TEST_INCLUDES) $< $(TEST_OBJS) $(UNITY_OBJ) -o $@
 
 # Compile and link demo program
 # Exclude demo_phase1.o from OBJS to avoid duplicate main

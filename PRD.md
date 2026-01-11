@@ -25,6 +25,58 @@ MojoDB는 다음에 중점을 둔 **확장된 SQL 기능**에 초점을 맞춥�
 - 쿼리 처리 (파싱, 계획, 실행)
 - 인덱스 기반 쿼리 최적화
 - 기본 관계 연산 (WHERE, JOIN)
+- **이중 언어 SQL 지원** (영어 + 한국어 자연어)
+
+### 1.4 이중 언어 SQL 지원 (혁신적 기능)
+
+MojoDB는 교육용 DBMS로서 **영어 SQL과 한국어 자연어 SQL을 모두 지원**합니다. 이는 SQL 입문자가 모국어로 데이터베이스를 학습할 수 있도록 하는 혁신적인 기능입니다.
+
+#### 지원 언어
+
+**1. 영어 SQL (표준 문법)**
+```sql
+SELECT * FROM users;
+SELECT id, name FROM users WHERE age > 20;
+INSERT INTO users VALUES (1, 'Alice', 25);
+CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
+```
+
+**2. 한국어 자연어 SQL**
+```sql
+users에서 모든 컬럼 조회
+users에서 age > 20인 id, name 조회
+users에 (1, 'Alice', 25) 삽입
+users 테이블 생성 (id 정수 기본 키, name 문자열)
+```
+
+#### 한국어 SQL 문법 규칙
+
+| 영어 SQL | 한국어 SQL | 패턴 |
+|---------|-----------|------|
+| `SELECT * FROM users` | `users에서 모든 컬럼 조회` | `<테이블>에서 <컬럼목록> 조회` |
+| `SELECT id, name FROM users` | `users에서 id, name 조회` | `<테이블>에서 <컬럼목록> 조회` |
+| `SELECT * FROM users WHERE age > 20` | `users에서 age > 20인 모든 컬럼 조회` | `<테이블>에서 <조건>인 <컬럼목록> 조회` |
+| `INSERT INTO users VALUES (...)` | `users에 (...) 삽입` | `<테이블>에 <값목록> 삽입` |
+| `CREATE TABLE users (...)` | `users 테이블 생성 (...)` | `<테이블> 테이블 생성 (<컬럼정의>)` |
+
+#### 키워드 매핑
+
+**조사**: `에서` (FROM), `에` (INTO), `인` (WHERE 구분자)
+**동사**: `조회` (SELECT), `삽입` (INSERT), `생성` (CREATE), `삭제` (DROP)
+**명사**: `테이블` (TABLE), `컬럼` (COLUMN), `모든`/`전체`/`모두` (ALL/*)
+**타입**: `정수` (INTEGER), `문자열` (TEXT)
+**제약**: `기본 키`/`주요 키` (PRIMARY KEY), `키` (KEY)
+
+#### 혼용 지원
+
+영어와 한국어 SQL을 하나의 REPL 세션에서 자유롭게 혼용할 수 있습니다:
+
+```sql
+CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
+users에 (1, '홍길동') 삽입
+SELECT * FROM users;
+users에서 모든 컬럼 조회
+```
 
 ---
 
@@ -33,6 +85,8 @@ MojoDB는 다음에 중점을 둔 **확장된 SQL 기능**에 초점을 맞춥�
 ### 2.1 데이터 정의 언어 (DDL)
 
 #### CREATE TABLE
+
+**영어 SQL**:
 ```sql
 CREATE TABLE table_name (
     column1 INTEGER PRIMARY KEY,
@@ -40,6 +94,16 @@ CREATE TABLE table_name (
     column3 INTEGER
 );
 ```
+
+**한국어 SQL**:
+```sql
+table_name 테이블 생성 (
+    column1 정수 기본 키,
+    column2 문자열,
+    column3 정수
+)
+```
+
 - 기본 데이터 타입을 가진 여러 컬럼 지원
 - PRIMARY KEY 제약조건 지원
 - 테이블 내 컬럼 이름 고유성 강제
@@ -67,20 +131,39 @@ DROP INDEX index_name;
 ### 2.2 데이터 조작 언어 (DML)
 
 #### INSERT
+
+**영어 SQL**:
 ```sql
 INSERT INTO table_name VALUES (value1, value2, value3);
 INSERT INTO table_name (column1, column3) VALUES (value1, value3);
 ```
+
+**한국어 SQL**:
+```sql
+table_name에 (value1, value2, value3) 삽입
+```
+
 - 전체 행 삽입 지원
 - 컬럼 지정을 통한 부분 컬럼 삽입 지원
 
 #### SELECT
+
+**영어 SQL**:
 ```sql
 SELECT * FROM table_name;
 SELECT column1, column2 FROM table_name;
 SELECT * FROM table_name WHERE column1 = 100;
 SELECT * FROM table_name WHERE column1 > 50 AND column2 = 'text';
 ```
+
+**한국어 SQL**:
+```sql
+table_name에서 모든 컬럼 조회
+table_name에서 column1, column2 조회
+table_name에서 column1 = 100인 모든 컬럼 조회
+table_name에서 column1 > 50 AND column2 = 'text'인 모든 컬럼 조회
+```
+
 - 컬럼 선택 지원 (와일드카드 및 특정 컬럼)
 - 비교 연산자를 사용한 WHERE 절 지원
 - 논리 연산자 지원 (AND, OR)
@@ -440,6 +523,8 @@ id | name
 - [ ] WHERE 절이 지정된 모든 연산자 지원
 - [ ] INNER JOIN이 두 테이블 쿼리에 대해 작동
 - [ ] 인덱스가 쿼리 성능을 측정 가능하게 향상
+- [ ] **영어와 한국어 SQL 모두 정상 작동**
+- [ ] **영어/한국어 SQL 혼용 사용 가능**
 
 ### 8.2 품질 지표
 - [ ] 경고 없이 코드 컴파일
@@ -498,6 +583,8 @@ id | name
 
 ## 부록 A: 사용 예제
 
+### A.1 영어 SQL 예제
+
 ```sql
 -- 사용자 테이블 생성
 CREATE TABLE users (
@@ -547,6 +634,72 @@ DELETE FROM orders WHERE amount < 60;
 
 -- 종료
 .exit
+```
+
+### A.2 한국어 SQL 예제
+
+```sql
+-- 사용자 테이블 생성
+users 테이블 생성 (
+    id 정수 기본 키,
+    name 문자열,
+    age 정수
+)
+
+-- 데이터 삽입
+users에 (1, 'Alice', 25) 삽입
+users에 (2, 'Bob', 30) 삽입
+users에 (3, 'Charlie', 25) 삽입
+
+-- WHERE 절이 있는 쿼리
+users에서 age = 25인 모든 컬럼 조회
+
+-- 다른 테이블 생성
+orders 테이블 생성 (
+    order_id 정수 기본 키,
+    user_id 정수,
+    amount 정수
+)
+
+-- 주문 삽입
+orders에 (101, 1, 50) 삽입
+orders에 (102, 2, 75) 삽입
+
+-- 조회 쿼리
+users에서 모든 컬럼 조회
+users에서 name, age 조회
+orders에서 amount > 50인 모든 컬럼 조회
+
+-- 모든 테이블 표시
+.tables
+
+-- 테이블 스키마 표시
+.schema users
+
+-- 종료
+.exit
+```
+
+### A.3 혼용 예제 (영어 + 한국어)
+
+```sql
+-- 영어로 테이블 생성
+CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
+
+-- 한국어로 데이터 삽입
+users에 (1, '홍길동') 삽입
+users에 (2, 'Alice') 삽입
+
+-- 영어로 조회
+SELECT * FROM users;
+
+-- 한국어로 조회
+users에서 모든 컬럼 조회
+
+-- 혼용 사용 가능
+CREATE TABLE orders (id INTEGER PRIMARY KEY);
+orders에 (1) 삽입
+SELECT * FROM orders;
 ```
 
 ---
