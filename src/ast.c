@@ -1,0 +1,375 @@
+#define _POSIX_C_SOURCE 200809L
+#include "../include/ast.h"
+#include <stdlib.h>
+#include <string.h>
+
+/* ============================================================
+ * Value Functions
+ * ============================================================ */
+
+Value* value_create_integer(i64 value) {
+    Value* val = malloc(sizeof(Value));
+    if (!val) return NULL;
+
+    val->type = TYPE_INTEGER;
+    val->data.integer_value = value;
+    return val;
+}
+
+Value* value_create_text(const char* text) {
+    if (!text) return NULL;
+
+    Value* val = malloc(sizeof(Value));
+    if (!val) return NULL;
+
+    val->type = TYPE_TEXT;
+    val->data.text_value = strdup(text);
+    if (!val->data.text_value) {
+        free(val);
+        return NULL;
+    }
+
+    return val;
+}
+
+void value_free(Value* value) {
+    if (!value) return;
+
+    if (value->type == TYPE_TEXT && value->data.text_value) {
+        free(value->data.text_value);
+    }
+
+    free(value);
+}
+
+/* ============================================================
+ * ColumnDef Functions
+ * ============================================================ */
+
+ColumnDef* column_def_create(const char* name, DataType type, bool is_primary_key) {
+    if (!name) return NULL;
+
+    ColumnDef* col = malloc(sizeof(ColumnDef));
+    if (!col) return NULL;
+
+    col->column_name = strdup(name);
+    if (!col->column_name) {
+        free(col);
+        return NULL;
+    }
+
+    col->type = type;
+    col->is_primary_key = is_primary_key;
+
+    return col;
+}
+
+void column_def_free(ColumnDef* col) {
+    if (!col) return;
+
+    if (col->column_name) {
+        free(col->column_name);
+    }
+
+    free(col);
+}
+
+/* ============================================================
+ * WhereClause Functions
+ * ============================================================ */
+
+WhereClause* where_clause_create(const char* column_name, TokenType operator, Value* value) {
+    if (!column_name || !value) return NULL;
+
+    WhereClause* where = malloc(sizeof(WhereClause));
+    if (!where) {
+        value_free(value);
+        return NULL;
+    }
+
+    where->column_name = strdup(column_name);
+    if (!where->column_name) {
+        free(where);
+        value_free(value);
+        return NULL;
+    }
+
+    where->operator = operator;
+    where->value = value;  // Transfer ownership
+
+    return where;
+}
+
+void where_clause_free(WhereClause* where) {
+    if (!where) return;
+
+    if (where->column_name) {
+        free(where->column_name);
+    }
+
+    if (where->value) {
+        value_free(where->value);
+    }
+
+    free(where);
+}
+
+/* ============================================================
+ * CreateTableNode Functions
+ * ============================================================ */
+
+CreateTableNode* create_table_node_create(const char* table_name,
+                                           ColumnDef* columns,
+                                           size_t column_count) {
+    if (!table_name || !columns) return NULL;
+
+    CreateTableNode* node = malloc(sizeof(CreateTableNode));
+    if (!node) {
+        // Free columns on error
+        for (size_t i = 0; i < column_count; i++) {
+            if (columns[i].column_name) {
+                free(columns[i].column_name);
+            }
+        }
+        free(columns);
+        return NULL;
+    }
+
+    node->type = AST_CREATE_TABLE;
+
+    node->table_name = strdup(table_name);
+    if (!node->table_name) {
+        free(node);
+        for (size_t i = 0; i < column_count; i++) {
+            if (columns[i].column_name) {
+                free(columns[i].column_name);
+            }
+        }
+        free(columns);
+        return NULL;
+    }
+
+    node->columns = columns;  // Transfer ownership
+    node->column_count = column_count;
+
+    return node;
+}
+
+/* ============================================================
+ * InsertNode Functions
+ * ============================================================ */
+
+InsertNode* insert_node_create(const char* table_name,
+                                char** columns,
+                                size_t column_count,
+                                Value** values,
+                                size_t value_count) {
+    if (!table_name || !values) return NULL;
+
+    InsertNode* node = malloc(sizeof(InsertNode));
+    if (!node) {
+        // Free values on error
+        for (size_t i = 0; i < value_count; i++) {
+            value_free(values[i]);
+        }
+        free(values);
+
+        // Free columns if provided
+        if (columns) {
+            for (size_t i = 0; i < column_count; i++) {
+                free(columns[i]);
+            }
+            free(columns);
+        }
+        return NULL;
+    }
+
+    node->type = AST_INSERT;
+
+    node->table_name = strdup(table_name);
+    if (!node->table_name) {
+        free(node);
+        for (size_t i = 0; i < value_count; i++) {
+            value_free(values[i]);
+        }
+        free(values);
+        if (columns) {
+            for (size_t i = 0; i < column_count; i++) {
+                free(columns[i]);
+            }
+            free(columns);
+        }
+        return NULL;
+    }
+
+    node->columns = columns;  // Transfer ownership (may be NULL)
+    node->column_count = column_count;
+    node->values = values;  // Transfer ownership
+    node->value_count = value_count;
+
+    return node;
+}
+
+/* ============================================================
+ * SelectNode Functions
+ * ============================================================ */
+
+SelectNode* select_node_create(char** columns,
+                                size_t column_count,
+                                const char* table_name,
+                                WhereClause* where) {
+    if (!table_name) return NULL;
+
+    SelectNode* node = malloc(sizeof(SelectNode));
+    if (!node) {
+        // Free columns if provided
+        if (columns) {
+            for (size_t i = 0; i < column_count; i++) {
+                free(columns[i]);
+            }
+            free(columns);
+        }
+        where_clause_free(where);
+        return NULL;
+    }
+
+    node->type = AST_SELECT;
+
+    node->table_name = strdup(table_name);
+    if (!node->table_name) {
+        free(node);
+        if (columns) {
+            for (size_t i = 0; i < column_count; i++) {
+                free(columns[i]);
+            }
+            free(columns);
+        }
+        where_clause_free(where);
+        return NULL;
+    }
+
+    node->columns = columns;  // Transfer ownership (may be NULL)
+    node->column_count = column_count;
+    node->where = where;  // Transfer ownership (may be NULL)
+
+    return node;
+}
+
+/* ============================================================
+ * DropTableNode Functions
+ * ============================================================ */
+
+DropTableNode* drop_table_node_create(const char* table_name) {
+    if (!table_name) return NULL;
+
+    DropTableNode* node = malloc(sizeof(DropTableNode));
+    if (!node) return NULL;
+
+    node->type = AST_DROP_TABLE;
+
+    node->table_name = strdup(table_name);
+    if (!node->table_name) {
+        free(node);
+        return NULL;
+    }
+
+    return node;
+}
+
+/* ============================================================
+ * Generic AST Functions
+ * ============================================================ */
+
+void ast_free(ASTNode* node) {
+    if (!node) return;
+
+    switch (node->type) {
+        case AST_CREATE_TABLE: {
+            CreateTableNode* ct = (CreateTableNode*)node;
+            if (ct->table_name) {
+                free(ct->table_name);
+            }
+            if (ct->columns) {
+                for (size_t i = 0; i < ct->column_count; i++) {
+                    if (ct->columns[i].column_name) {
+                        free(ct->columns[i].column_name);
+                    }
+                }
+                free(ct->columns);
+            }
+            free(ct);
+            break;
+        }
+
+        case AST_INSERT: {
+            InsertNode* ins = (InsertNode*)node;
+            if (ins->table_name) {
+                free(ins->table_name);
+            }
+            if (ins->columns) {
+                for (size_t i = 0; i < ins->column_count; i++) {
+                    free(ins->columns[i]);
+                }
+                free(ins->columns);
+            }
+            if (ins->values) {
+                for (size_t i = 0; i < ins->value_count; i++) {
+                    value_free(ins->values[i]);
+                }
+                free(ins->values);
+            }
+            free(ins);
+            break;
+        }
+
+        case AST_SELECT: {
+            SelectNode* sel = (SelectNode*)node;
+            if (sel->table_name) {
+                free(sel->table_name);
+            }
+            if (sel->columns) {
+                for (size_t i = 0; i < sel->column_count; i++) {
+                    free(sel->columns[i]);
+                }
+                free(sel->columns);
+            }
+            if (sel->where) {
+                where_clause_free(sel->where);
+            }
+            free(sel);
+            break;
+        }
+
+        case AST_DROP_TABLE: {
+            DropTableNode* drop = (DropTableNode*)node;
+            if (drop->table_name) {
+                free(drop->table_name);
+            }
+            free(drop);
+            break;
+        }
+
+        case AST_UPDATE:
+        case AST_DELETE:
+            // Not implemented yet
+            free(node);
+            break;
+
+        default:
+            // Unknown type, just free
+            free(node);
+            break;
+    }
+}
+
+const char* ast_node_type_name(ASTNodeType type) {
+    switch (type) {
+        case AST_CREATE_TABLE: return "CREATE_TABLE";
+        case AST_INSERT: return "INSERT";
+        case AST_SELECT: return "SELECT";
+        case AST_DROP_TABLE: return "DROP_TABLE";
+        case AST_UPDATE: return "UPDATE";
+        case AST_DELETE: return "DELETE";
+        default: return "UNKNOWN";
+    }
+}
