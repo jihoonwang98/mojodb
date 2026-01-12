@@ -610,6 +610,215 @@ void test_parse_korean_select_korean_table(void) {
 }
 
 /* ============================================================
+ * Test Cases: UPDATE Parser (English)
+ * ============================================================ */
+
+void test_parse_english_update_with_where(void) {
+    Parser* parser = NULL;
+    parser_init("UPDATE users SET name = 'Bob' WHERE id = 1;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_UPDATE, ast->type);
+
+    UpdateNode* update = (UpdateNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", update->table_name);
+    TEST_ASSERT_EQUAL_STRING("name", update->column_name);
+    TEST_ASSERT_NOT_NULL(update->new_value);
+    TEST_ASSERT_EQUAL(TYPE_TEXT, update->new_value->type);
+    TEST_ASSERT_EQUAL_STRING("Bob", update->new_value->data.text_value);
+    TEST_ASSERT_NOT_NULL(update->where);
+    TEST_ASSERT_EQUAL_STRING("id", update->where->column_name);
+    TEST_ASSERT_EQUAL(TOKEN_EQUALS, update->where->operator);
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, update->where->value->type);
+    TEST_ASSERT_EQUAL(1, update->where->value->data.integer_value);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_english_update_without_where(void) {
+    Parser* parser = NULL;
+    parser_init("UPDATE users SET age = 30;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_UPDATE, ast->type);
+
+    UpdateNode* update = (UpdateNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", update->table_name);
+    TEST_ASSERT_EQUAL_STRING("age", update->column_name);
+    TEST_ASSERT_NOT_NULL(update->new_value);
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, update->new_value->type);
+    TEST_ASSERT_EQUAL(30, update->new_value->data.integer_value);
+    TEST_ASSERT_NULL(update->where);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * Test Cases: DELETE Parser (English)
+ * ============================================================ */
+
+void test_parse_english_delete_with_where(void) {
+    Parser* parser = NULL;
+    parser_init("DELETE FROM users WHERE id = 1;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_DELETE, ast->type);
+
+    DeleteNode* del = (DeleteNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", del->table_name);
+    TEST_ASSERT_NOT_NULL(del->where);
+    TEST_ASSERT_EQUAL_STRING("id", del->where->column_name);
+    TEST_ASSERT_EQUAL(TOKEN_EQUALS, del->where->operator);
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, del->where->value->type);
+    TEST_ASSERT_EQUAL(1, del->where->value->data.integer_value);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_english_delete_without_where(void) {
+    Parser* parser = NULL;
+    parser_init("DELETE FROM users;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_DELETE, ast->type);
+
+    DeleteNode* del = (DeleteNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", del->table_name);
+    TEST_ASSERT_NULL(del->where);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * Test Cases: UPDATE Parser (Korean)
+ * ============================================================ */
+
+void test_parse_korean_update_with_것(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 id가 1인 것의 name을 'Bob'으로 수정", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_UPDATE, ast->type);
+
+    UpdateNode* update = (UpdateNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", update->table_name);
+    TEST_ASSERT_EQUAL_STRING("name", update->column_name);
+    TEST_ASSERT_NOT_NULL(update->new_value);
+    TEST_ASSERT_EQUAL(TYPE_TEXT, update->new_value->type);
+    TEST_ASSERT_EQUAL_STRING("Bob", update->new_value->data.text_value);
+    TEST_ASSERT_NOT_NULL(update->where);
+    TEST_ASSERT_EQUAL_STRING("id", update->where->column_name);
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, update->where->value->type);
+    TEST_ASSERT_EQUAL(1, update->where->value->data.integer_value);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_update_with_컬럼(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 id가 1인 컬럼의 name을 'Alice'로 수정", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_UPDATE, ast->type);
+
+    UpdateNode* update = (UpdateNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", update->table_name);
+    TEST_ASSERT_EQUAL_STRING("name", update->column_name);
+    TEST_ASSERT_NOT_NULL(update->new_value);
+    TEST_ASSERT_EQUAL(TYPE_TEXT, update->new_value->type);
+    TEST_ASSERT_EQUAL_STRING("Alice", update->new_value->data.text_value);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_update_without_marker(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 id가 2인 의 age를 25로 수정", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_UPDATE, ast->type);
+
+    UpdateNode* update = (UpdateNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", update->table_name);
+    TEST_ASSERT_EQUAL_STRING("age", update->column_name);
+    TEST_ASSERT_NOT_NULL(update->new_value);
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, update->new_value->type);
+    TEST_ASSERT_EQUAL(25, update->new_value->data.integer_value);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * Test Cases: DELETE Parser (Korean)
+ * ============================================================ */
+
+void test_parse_korean_delete_with_것(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 id가 1인 것 삭제", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_DELETE, ast->type);
+
+    DeleteNode* del = (DeleteNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", del->table_name);
+    TEST_ASSERT_NOT_NULL(del->where);
+    TEST_ASSERT_EQUAL_STRING("id", del->where->column_name);
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, del->where->value->type);
+    TEST_ASSERT_EQUAL(1, del->where->value->data.integer_value);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_delete_with_컬럼(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 age가 30인 컬럼 삭제", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_DELETE, ast->type);
+
+    DeleteNode* del = (DeleteNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", del->table_name);
+    TEST_ASSERT_NOT_NULL(del->where);
+    TEST_ASSERT_EQUAL_STRING("age", del->where->column_name);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_delete_without_marker(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 status가 0인 삭제", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_DELETE, ast->type);
+
+    DeleteNode* del = (DeleteNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", del->table_name);
+    TEST_ASSERT_NOT_NULL(del->where);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -669,6 +878,20 @@ int main(void) {
     RUN_TEST(test_parse_korean_select_all);
     RUN_TEST(test_parse_korean_select_columns);
     RUN_TEST(test_parse_korean_select_korean_table);
+
+    /* Actual Parsing Tests - UPDATE */
+    RUN_TEST(test_parse_english_update_with_where);
+    RUN_TEST(test_parse_english_update_without_where);
+    RUN_TEST(test_parse_korean_update_with_것);
+    RUN_TEST(test_parse_korean_update_with_컬럼);
+    RUN_TEST(test_parse_korean_update_without_marker);
+
+    /* Actual Parsing Tests - DELETE */
+    RUN_TEST(test_parse_english_delete_with_where);
+    RUN_TEST(test_parse_english_delete_without_where);
+    RUN_TEST(test_parse_korean_delete_with_것);
+    RUN_TEST(test_parse_korean_delete_with_컬럼);
+    RUN_TEST(test_parse_korean_delete_without_marker);
 
     return UNITY_END();
 }

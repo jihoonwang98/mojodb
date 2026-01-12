@@ -56,6 +56,13 @@ typedef enum {
     TOKEN_에서,                // FROM (테이블에서)
     TOKEN_에,                  // INTO (테이블에)
     TOKEN_인,                  // WHERE marker (조건인)
+    TOKEN_것,                  // thing/row reference (optional marker)
+    TOKEN_의,                  // possessive particle (것의, 컬럼의)
+    TOKEN_을,                  // object particle (컬럼을)
+    TOKEN_를,                  // object particle alternative (것를)
+    TOKEN_로,                  // direction particle after vowel (Alice로)
+    TOKEN_으로,                // direction particle after consonant (Bob으로)
+    TOKEN_가,                  // subject particle for WHERE (컬럼가)
 
     /* Korean nouns (명사) */
     TOKEN_테이블,              // TABLE

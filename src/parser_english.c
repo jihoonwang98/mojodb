@@ -11,8 +11,10 @@
 
 static ColumnDef* parse_column_definitions(Parser* parser, size_t* count_out);
 static Value** parse_value_list(Parser* parser, size_t* count_out);
+static Value* parse_single_value(Parser* parser);
 static char** parse_column_list(Parser* parser, size_t* count_out);
 static DataType parse_data_type(Parser* parser);
+static WhereClause* parse_english_where_clause(Parser* parser);
 
 /* ============================================================
  * CREATE TABLE Parser
@@ -405,6 +407,188 @@ static char** parse_column_list(Parser* parser, size_t* count_out) {
 }
 
 /* ============================================================
+ * Value Parsing Helper
+ * ============================================================ */
+
+static Value* parse_single_value(Parser* parser) {
+    TokenType type = parser_current_type(parser);
+
+    if (type == TOKEN_INTEGER_LITERAL) {
+        const char* int_str = parser_current_value(parser);
+        i64 int_val = atoll(int_str);
+        Value* value = value_create_integer(int_val);
+        parser_advance(parser);
+        return value;
+    } else if (type == TOKEN_STRING_LITERAL) {
+        const char* str_val = parser_current_value(parser);
+        Value* value = value_create_text(str_val);
+        parser_advance(parser);
+        return value;
+    } else {
+        parser_error(parser, "Expected integer or string literal");
+        return NULL;
+    }
+}
+
+/* ============================================================
+ * WHERE Clause Parser
+ * ============================================================ */
+
+static WhereClause* parse_english_where_clause(Parser* parser) {
+    // WHERE column_name operator value
+
+    if (!parser_match(parser, TOKEN_WHERE)) {
+        return NULL;  // No WHERE clause
+    }
+
+    parser_advance(parser);
+
+    // Get column name
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected column name in WHERE clause");
+        return NULL;
+    }
+    char* column_name = strdup(parser_current_value(parser));
+    if (!column_name) {
+        return NULL;
+    }
+    parser_advance(parser);
+
+    // Get operator
+    TokenType op = parser_current_type(parser);
+    if (op != TOKEN_EQUALS && op != TOKEN_GT && op != TOKEN_LT &&
+        op != TOKEN_NE && op != TOKEN_GE && op != TOKEN_LE) {
+        parser_error(parser, "Expected comparison operator (=, >, <, !=, >=, <=)");
+        free(column_name);
+        return NULL;
+    }
+    parser_advance(parser);
+
+    // Get value
+    Value* value = parse_single_value(parser);
+    if (!value) {
+        free(column_name);
+        return NULL;
+    }
+
+    WhereClause* where = where_clause_create(column_name, op, value);
+    free(column_name);
+    return where;
+}
+
+/* ============================================================
+ * UPDATE Parser
+ * ============================================================ */
+
+static UpdateNode* parse_english_update(Parser* parser) {
+    // UPDATE table_name SET column_name = value [WHERE condition] ;
+
+    // Consume UPDATE
+    if (parser_expect(parser, TOKEN_UPDATE) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // Get table name
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected table name");
+        return NULL;
+    }
+    char* table_name = strdup(parser_current_value(parser));
+    if (!table_name) {
+        return NULL;
+    }
+    parser_advance(parser);
+
+    // Consume SET
+    if (parser_expect(parser, TOKEN_SET) != STATUS_SUCCESS) {
+        free(table_name);
+        return NULL;
+    }
+
+    // Get column name
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected column name");
+        free(table_name);
+        return NULL;
+    }
+    char* column_name = strdup(parser_current_value(parser));
+    if (!column_name) {
+        free(table_name);
+        return NULL;
+    }
+    parser_advance(parser);
+
+    // Consume equals sign
+    if (parser_expect(parser, TOKEN_EQUALS) != STATUS_SUCCESS) {
+        free(table_name);
+        free(column_name);
+        return NULL;
+    }
+
+    // Get new value
+    Value* new_value = parse_single_value(parser);
+    if (!new_value) {
+        free(table_name);
+        free(column_name);
+        return NULL;
+    }
+
+    // Optional WHERE clause
+    WhereClause* where = parse_english_where_clause(parser);
+
+    // Optional semicolon
+    if (parser_match(parser, TOKEN_SEMICOLON)) {
+        parser_advance(parser);
+    }
+
+    UpdateNode* node = update_node_create(table_name, column_name, new_value, where);
+    free(table_name);
+    free(column_name);
+    return node;
+}
+
+/* ============================================================
+ * DELETE Parser
+ * ============================================================ */
+
+static DeleteNode* parse_english_delete(Parser* parser) {
+    // DELETE FROM table_name [WHERE condition] ;
+
+    // Consume DELETE
+    if (parser_expect(parser, TOKEN_DELETE) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // Consume FROM
+    if (parser_expect(parser, TOKEN_FROM) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // Get table name
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected table name");
+        return NULL;
+    }
+    char* table_name = strdup(parser_current_value(parser));
+    if (!table_name) {
+        return NULL;
+    }
+    parser_advance(parser);
+
+    // Optional WHERE clause
+    WhereClause* where = parse_english_where_clause(parser);
+
+    // Optional semicolon
+    if (parser_match(parser, TOKEN_SEMICOLON)) {
+        parser_advance(parser);
+    }
+
+    DeleteNode* node = delete_node_create(table_name, where);
+    free(table_name);
+    return node;
+}
+
+/* ============================================================
  * Main Entry Point
  * ============================================================ */
 
@@ -418,6 +602,10 @@ ASTNode* parse_english_statement(Parser* parser) {
             return (ASTNode*)parse_english_insert(parser);
         case TOKEN_SELECT:
             return (ASTNode*)parse_english_select(parser);
+        case TOKEN_UPDATE:
+            return (ASTNode*)parse_english_update(parser);
+        case TOKEN_DELETE:
+            return (ASTNode*)parse_english_delete(parser);
         default:
             parser_error(parser, "Unknown English statement type");
             return NULL;

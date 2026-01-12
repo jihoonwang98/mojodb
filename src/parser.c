@@ -95,7 +95,8 @@ ASTNode* parser_parse(Parser* parser) {
 
     // Language detection based on first token
     if (first_type == TOKEN_SELECT || first_type == TOKEN_INSERT ||
-        first_type == TOKEN_CREATE || first_type == TOKEN_DROP) {
+        first_type == TOKEN_CREATE || first_type == TOKEN_DROP ||
+        first_type == TOKEN_UPDATE || first_type == TOKEN_DELETE) {
         // English SQL: starts with verb
         return parse_english_statement(parser);
     } else if (first_type == TOKEN_IDENTIFIER) {
@@ -173,6 +174,48 @@ const char* parser_current_value(Parser* parser) {
         return NULL;
     }
     return parser->current_token->value;
+}
+
+Token* parser_peek_ahead(Parser* parser, size_t lookahead) {
+    if (!parser || !parser->tokenizer) {
+        return NULL;
+    }
+
+    // If lookahead is 0, create a copy of current token
+    if (lookahead == 0 && parser->current_token) {
+        Token* copy = malloc(sizeof(Token));
+        if (!copy) return NULL;
+        copy->type = parser->current_token->type;
+        copy->value = parser->current_token->value ? strdup(parser->current_token->value) : NULL;
+        copy->line = parser->current_token->line;
+        copy->column = parser->current_token->column;
+        return copy;
+    }
+
+    // Save tokenizer state
+    Tokenizer saved_state = *parser->tokenizer;
+
+    // Advance tokenizer lookahead times and get the token
+    Token* result = NULL;
+    for (size_t i = 0; i < lookahead; i++) {
+        Token* temp = tokenizer_next_token(parser->tokenizer);
+        if (!temp) {
+            // End of tokens
+            break;
+        }
+        if (i == lookahead - 1) {
+            // This is the token we want
+            result = temp;
+        } else {
+            // Free intermediate tokens
+            token_free(temp);
+        }
+    }
+
+    // Restore tokenizer state
+    *parser->tokenizer = saved_state;
+
+    return result;
 }
 
 /* ============================================================

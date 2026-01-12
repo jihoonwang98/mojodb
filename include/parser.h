@@ -123,6 +123,15 @@ bool parser_match(Parser* parser, TokenType type);
  */
 const char* parser_current_value(Parser* parser);
 
+/**
+ * Peek ahead at a token without consuming it.
+ *
+ * @param parser Parser instance
+ * @param lookahead Number of tokens to look ahead (0 = current token)
+ * @return Token at lookahead position (caller must NOT free), or NULL if out of bounds
+ */
+Token* parser_peek_ahead(Parser* parser, size_t lookahead);
+
 /* ============================================================
  * Error Handling
  * ============================================================ */

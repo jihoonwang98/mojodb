@@ -11,8 +11,10 @@
 
 static ColumnDef* parse_korean_column_definitions(Parser* parser, size_t* count_out);
 static Value** parse_korean_value_list(Parser* parser, size_t* count_out);
+static Value* parse_single_value(Parser* parser);
 static char** parse_korean_column_list(Parser* parser, size_t* count_out);
 static DataType parse_korean_data_type(Parser* parser);
+static WhereClause* parse_korean_where_condition(Parser* parser);
 
 /* ============================================================
  * CREATE TABLE Parser (Korean)
@@ -389,6 +391,253 @@ static char** parse_korean_column_list(Parser* parser, size_t* count_out) {
 }
 
 /* ============================================================
+ * Value Parsing Helper
+ * ============================================================ */
+
+static Value* parse_single_value(Parser* parser) {
+    TokenType type = parser_current_type(parser);
+
+    if (type == TOKEN_INTEGER_LITERAL) {
+        const char* int_str = parser_current_value(parser);
+        i64 int_val = atoll(int_str);
+        Value* value = value_create_integer(int_val);
+        parser_advance(parser);
+        return value;
+    } else if (type == TOKEN_STRING_LITERAL) {
+        const char* str_val = parser_current_value(parser);
+        Value* value = value_create_text(str_val);
+        parser_advance(parser);
+        return value;
+    } else {
+        parser_error(parser, "Expected integer or string literal");
+        return NULL;
+    }
+}
+
+/* ============================================================
+ * WHERE Clause Parser (Korean)
+ * ============================================================ */
+
+static WhereClause* parse_korean_where_condition(Parser* parser) {
+    // column가 value인
+    // Note: Korean WHERE always uses EQUALS operator
+
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        return NULL;  // No WHERE clause
+    }
+
+    // Save column name before advancing
+    char* column_name = strdup(parser_current_value(parser));
+    if (!column_name) {
+        return NULL;
+    }
+    parser_advance(parser);
+
+    // Check for 가 (subject particle)
+    if (!parser_match(parser, TOKEN_가)) {
+        // Not a WHERE clause, caller should handle backtracking
+        free(column_name);
+        return NULL;
+    }
+
+    parser_advance(parser);
+
+    // Get value
+    Value* value = parse_single_value(parser);
+    if (!value) {
+        free(column_name);
+        return NULL;
+    }
+
+    // Expect 인 (condition marker)
+    if (!parser_match(parser, TOKEN_인)) {
+        parser_error(parser, "Expected 인 after WHERE condition");
+        free(column_name);
+        value_free(value);
+        return NULL;
+    }
+
+    parser_advance(parser);
+
+    WhereClause* where = where_clause_create(column_name, TOKEN_EQUALS, value);
+    free(column_name);
+    return where;
+}
+
+/* ============================================================
+ * UPDATE Parser (Korean)
+ * ============================================================ */
+
+static UpdateNode* parse_korean_update(Parser* parser, const char* table_name) {
+    // table에서 column가 value인 것/컬럼의 target_column을 new_value로 수정
+
+    char* table_name_copy = strdup(table_name);
+
+    // Consume 에서
+    if (parser_expect(parser, TOKEN_에서) != STATUS_SUCCESS) {
+        free(table_name_copy);
+        return NULL;
+    }
+
+    // Parse WHERE condition
+    WhereClause* where = parse_korean_where_condition(parser);
+
+    // Optional: 것 or 컬럼
+    if (parser_match(parser, TOKEN_것) || parser_match(parser, TOKEN_컬럼)) {
+        parser_advance(parser);
+    }
+
+    // Expect 의 (possessive)
+    if (parser_expect(parser, TOKEN_의) != STATUS_SUCCESS) {
+        free(table_name_copy);
+        where_clause_free(where);
+        return NULL;
+    }
+
+    // Get target column name
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected column name");
+        free(table_name_copy);
+        where_clause_free(where);
+        return NULL;
+    }
+    char* column_name = strdup(parser_current_value(parser));
+    if (!column_name) {
+        free(table_name_copy);
+        where_clause_free(where);
+        return NULL;
+    }
+    parser_advance(parser);
+
+    // Expect 을 or 를 (object particle)
+    if (!parser_match(parser, TOKEN_을) && !parser_match(parser, TOKEN_를)) {
+        parser_error(parser, "Expected 을 or 를");
+        free(table_name_copy);
+        free(column_name);
+        where_clause_free(where);
+        return NULL;
+    }
+    parser_advance(parser);
+
+    // Parse new value
+    Value* new_value = parse_single_value(parser);
+    if (!new_value) {
+        free(table_name_copy);
+        free(column_name);
+        where_clause_free(where);
+        return NULL;
+    }
+
+    // Expect 로 or 으로 (direction particle)
+    if (!parser_match(parser, TOKEN_로) && !parser_match(parser, TOKEN_으로)) {
+        parser_error(parser, "Expected 로 or 으로");
+        free(table_name_copy);
+        free(column_name);
+        where_clause_free(where);
+        value_free(new_value);
+        return NULL;
+    }
+    parser_advance(parser);
+
+    // Expect 수정
+    if (parser_expect(parser, TOKEN_수정) != STATUS_SUCCESS) {
+        free(table_name_copy);
+        free(column_name);
+        where_clause_free(where);
+        value_free(new_value);
+        return NULL;
+    }
+
+    UpdateNode* node = update_node_create(table_name_copy, column_name, new_value, where);
+    free(table_name_copy);
+    free(column_name);
+
+    return node;
+}
+
+/* ============================================================
+ * DELETE Parser (Korean)
+ * ============================================================ */
+
+static DeleteNode* parse_korean_delete(Parser* parser, const char* table_name) {
+    // table에서 column가 value인 것/컬럼 삭제
+
+    char* table_name_copy = strdup(table_name);
+
+    // Consume 에서
+    if (parser_expect(parser, TOKEN_에서) != STATUS_SUCCESS) {
+        free(table_name_copy);
+        return NULL;
+    }
+
+    // Parse WHERE condition
+    WhereClause* where = parse_korean_where_condition(parser);
+
+    // Optional: 것 or 컬럼
+    if (parser_match(parser, TOKEN_것) || parser_match(parser, TOKEN_컬럼)) {
+        parser_advance(parser);
+    }
+
+    // Expect 삭제
+    if (parser_expect(parser, TOKEN_삭제) != STATUS_SUCCESS) {
+        free(table_name_copy);
+        where_clause_free(where);
+        return NULL;
+    }
+
+    DeleteNode* node = delete_node_create(table_name_copy, where);
+    free(table_name_copy);
+
+    return node;
+}
+
+/* ============================================================
+ * Statement Type Detection Helper
+ * ============================================================ */
+
+static TokenType detect_korean_statement_type_after_에서(Parser* parser) {
+    // After parsing "table에서", we need to determine if this is:
+    // - SELECT: table에서 [condition인] columns 조회
+    // - UPDATE: table에서 condition인 것/컬럼의 column을 value로 수정
+    // - DELETE: table에서 condition인 것/컬럼 삭제
+    //
+    // Strategy: Scan ahead for the statement-ending keyword
+
+    size_t lookahead = 0;
+    const size_t MAX_LOOKAHEAD = 30;  // Increased to handle longer statements
+
+    while (lookahead < MAX_LOOKAHEAD) {
+        Token* token = parser_peek_ahead(parser, lookahead);
+        if (!token || token->type == TOKEN_EOF || token->type == TOKEN_ERROR) {
+            if (token) {
+                token_free(token);
+            }
+            break;
+        }
+
+        TokenType type = token->type;
+        token_free(token);  // Free the token after saving its type
+
+        if (type == TOKEN_조회) {
+            return TOKEN_SELECT;  // SELECT statement
+        } else if (type == TOKEN_수정) {
+            return TOKEN_UPDATE;  // UPDATE statement
+        } else if (type == TOKEN_삭제) {
+            // Need to distinguish between DROP TABLE (삭제) and DELETE (삭제)
+            // In DROP TABLE: table 테이블 삭제
+            // In DELETE: table에서 ... 삭제
+            // Since we're already after 에서, this must be DELETE
+            return TOKEN_DELETE;  // DELETE statement
+        }
+
+        lookahead++;
+    }
+
+    // Default to SELECT if we can't determine
+    return TOKEN_SELECT;
+}
+
+/* ============================================================
  * Main Entry Point
  * ============================================================ */
 
@@ -422,8 +671,17 @@ ASTNode* parse_korean_statement(Parser* parser) {
         // <table>에 (...) 삽입 -> INSERT
         result = (ASTNode*)parse_korean_insert(parser, table_name_copy);
     } else if (next_type == TOKEN_에서) {
-        // <table>에서 ... 조회 -> SELECT
-        result = (ASTNode*)parse_korean_select(parser, table_name_copy);
+        // <table>에서 ... -> SELECT/UPDATE/DELETE (need to look ahead)
+        TokenType stmt_type = detect_korean_statement_type_after_에서(parser);
+
+        if (stmt_type == TOKEN_UPDATE) {
+            result = (ASTNode*)parse_korean_update(parser, table_name_copy);
+        } else if (stmt_type == TOKEN_DELETE) {
+            result = (ASTNode*)parse_korean_delete(parser, table_name_copy);
+        } else {
+            // Default to SELECT
+            result = (ASTNode*)parse_korean_select(parser, table_name_copy);
+        }
     } else {
         parser_error(parser, "Unknown Korean statement type");
         free(table_name_copy);

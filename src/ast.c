@@ -277,6 +277,76 @@ DropTableNode* drop_table_node_create(const char* table_name) {
 }
 
 /* ============================================================
+ * UpdateNode Functions
+ * ============================================================ */
+
+UpdateNode* update_node_create(const char* table_name,
+                                const char* column_name,
+                                Value* new_value,
+                                WhereClause* where) {
+    if (!table_name || !column_name || !new_value) return NULL;
+
+    UpdateNode* node = malloc(sizeof(UpdateNode));
+    if (!node) {
+        value_free(new_value);
+        where_clause_free(where);
+        return NULL;
+    }
+
+    node->type = AST_UPDATE;
+
+    node->table_name = strdup(table_name);
+    if (!node->table_name) {
+        free(node);
+        value_free(new_value);
+        where_clause_free(where);
+        return NULL;
+    }
+
+    node->column_name = strdup(column_name);
+    if (!node->column_name) {
+        free(node->table_name);
+        free(node);
+        value_free(new_value);
+        where_clause_free(where);
+        return NULL;
+    }
+
+    node->new_value = new_value;  // Transfer ownership
+    node->where = where;  // Transfer ownership (may be NULL)
+
+    return node;
+}
+
+/* ============================================================
+ * DeleteNode Functions
+ * ============================================================ */
+
+DeleteNode* delete_node_create(const char* table_name,
+                                WhereClause* where) {
+    if (!table_name) return NULL;
+
+    DeleteNode* node = malloc(sizeof(DeleteNode));
+    if (!node) {
+        where_clause_free(where);
+        return NULL;
+    }
+
+    node->type = AST_DELETE;
+
+    node->table_name = strdup(table_name);
+    if (!node->table_name) {
+        free(node);
+        where_clause_free(where);
+        return NULL;
+    }
+
+    node->where = where;  // Transfer ownership (may be NULL)
+
+    return node;
+}
+
+/* ============================================================
  * Generic AST Functions
  * ============================================================ */
 
@@ -349,11 +419,35 @@ void ast_free(ASTNode* node) {
             break;
         }
 
-        case AST_UPDATE:
-        case AST_DELETE:
-            // Not implemented yet
-            free(node);
+        case AST_UPDATE: {
+            UpdateNode* upd = (UpdateNode*)node;
+            if (upd->table_name) {
+                free(upd->table_name);
+            }
+            if (upd->column_name) {
+                free(upd->column_name);
+            }
+            if (upd->new_value) {
+                value_free(upd->new_value);
+            }
+            if (upd->where) {
+                where_clause_free(upd->where);
+            }
+            free(upd);
             break;
+        }
+
+        case AST_DELETE: {
+            DeleteNode* del = (DeleteNode*)node;
+            if (del->table_name) {
+                free(del->table_name);
+            }
+            if (del->where) {
+                where_clause_free(del->where);
+            }
+            free(del);
+            break;
+        }
 
         default:
             // Unknown type, just free

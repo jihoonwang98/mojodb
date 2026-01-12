@@ -47,6 +47,13 @@ static const KeywordMapping KEYWORDS[] = {
     {"에서",    TOKEN_에서},
     {"에",      TOKEN_에},
     {"인",      TOKEN_인},
+    {"것",      TOKEN_것},
+    {"의",      TOKEN_의},
+    {"을",      TOKEN_을},
+    {"를",      TOKEN_를},
+    {"으로",    TOKEN_으로},
+    {"로",      TOKEN_로},
+    {"가",      TOKEN_가},
 
     /* Korean nouns (명사) */
     {"테이블",  TOKEN_테이블},
@@ -220,6 +227,32 @@ static Token* parse_identifier(Tokenizer* tokenizer) {
     if (!utf8_is_alpha(&input[start])) {
         return create_token(TOKEN_ERROR, "Invalid identifier start",
                           tokenizer->line, start_column);
+    }
+
+    // Check if the input starts with a Korean keyword FIRST
+    size_t kw_len = starts_with_korean_keyword(input, start);
+    if (kw_len > 0) {
+        // Extract and return the keyword token
+        char* keyword = malloc(kw_len + 1);
+        if (!keyword) {
+            return create_token(TOKEN_ERROR, "Out of memory",
+                              tokenizer->line, start_column);
+        }
+        memcpy(keyword, &input[start], kw_len);
+        keyword[kw_len] = '\0';
+
+        TokenType type = lookup_keyword(keyword);
+        free(keyword);
+
+        // Advance tokenizer position
+        for (size_t i = 0; i < kw_len; ) {
+            int char_size = utf8_char_size((unsigned char)input[start + i]);
+            i += char_size;
+            tokenizer->column++;
+        }
+        tokenizer->pos += kw_len;
+
+        return create_token(type, NULL, tokenizer->line, start_column);
     }
 
     // Skip first character

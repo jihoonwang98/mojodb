@@ -113,6 +113,32 @@ typedef struct {
 } DropTableNode;
 
 /**
+ * UPDATE AST Node
+ *
+ * Represents: UPDATE table_name SET column = value WHERE condition
+ * Or: table_name에서 condition인 것/컬럼의 column을 value로 수정
+ */
+typedef struct {
+    ASTNodeType type;          // Must be AST_UPDATE
+    char* table_name;          // Table name (dynamically allocated)
+    char* column_name;         // Column to update (dynamically allocated)
+    Value* new_value;          // New value (ownership transferred)
+    WhereClause* where;        // WHERE clause (NULL = update all rows)
+} UpdateNode;
+
+/**
+ * DELETE AST Node
+ *
+ * Represents: DELETE FROM table_name WHERE condition
+ * Or: table_name에서 condition인 것/컬럼 삭제
+ */
+typedef struct {
+    ASTNodeType type;          // Must be AST_DELETE
+    char* table_name;          // Table name (dynamically allocated)
+    WhereClause* where;        // WHERE clause (NULL = delete all rows)
+} DeleteNode;
+
+/**
  * Base AST Node (union of all node types)
  *
  * This allows treating all AST nodes polymorphically.
@@ -123,6 +149,8 @@ typedef union {
     InsertNode insert;
     SelectNode select;
     DropTableNode drop_table;
+    UpdateNode update;
+    DeleteNode delete_node;
 } ASTNode;
 
 /* ============================================================
@@ -259,6 +287,38 @@ SelectNode* select_node_create(char** columns,
  * @return Newly allocated DropTableNode (caller must free with ast_free)
  */
 DropTableNode* drop_table_node_create(const char* table_name);
+
+/* ============================================================
+ * UpdateNode Functions
+ * ============================================================ */
+
+/**
+ * Create an UPDATE AST node.
+ *
+ * @param table_name Table name (will be copied)
+ * @param column_name Column to update (will be copied)
+ * @param new_value New value (ownership transferred)
+ * @param where WHERE clause (NULL = update all rows, ownership transferred)
+ * @return Newly allocated UpdateNode (caller must free with ast_free)
+ */
+UpdateNode* update_node_create(const char* table_name,
+                                const char* column_name,
+                                Value* new_value,
+                                WhereClause* where);
+
+/* ============================================================
+ * DeleteNode Functions
+ * ============================================================ */
+
+/**
+ * Create a DELETE AST node.
+ *
+ * @param table_name Table name (will be copied)
+ * @param where WHERE clause (NULL = delete all rows, ownership transferred)
+ * @return Newly allocated DeleteNode (caller must free with ast_free)
+ */
+DeleteNode* delete_node_create(const char* table_name,
+                                WhereClause* where);
 
 /* ============================================================
  * Generic AST Functions
