@@ -399,9 +399,85 @@
 
 ---
 
-## Task Category 3: Table Management
+## Task Category 3: UPDATE/DELETE Statements
 
-### Task P2.8: Table Schema Structure
+### Task P2.8-P2.9: UPDATE and DELETE Parser (Bilingual)
+**Description**: Implement parsing for UPDATE and DELETE statements in **both English and Korean**, with WHERE clause support.
+
+**Test Implementation**:
+- Update `tests/test_parser.c`
+- **English UPDATE tests**:
+  - Test parsing: `UPDATE users SET name = 'Bob' WHERE id = 1;`
+  - Test parsing without WHERE clause
+- **Korean UPDATE tests**:
+  - Test parsing: `users에서 id가 1인 것의 name을 'Bob'으로 수정`
+  - Test parsing: `users에서 id가 1인 컬럼의 name을 'Alice'로 수정`
+  - Test parsing without "것"/"컬럼" marker
+- **English DELETE tests**:
+  - Test parsing: `DELETE FROM users WHERE id = 1;`
+  - Test parsing without WHERE clause
+- **Korean DELETE tests**:
+  - Test parsing: `users에서 id가 1인 것 삭제`
+  - Test parsing: `users에서 id가 1인 컬럼 삭제`
+  - Test parsing without marker
+- Test WHERE clause with comparison operators (=, >, <, !=, >=, <=)
+- Test error handling for malformed statements
+
+**Implementation Details**:
+- Add new tokens to `include/tokenizer.h`:
+  - Korean particles: TOKEN_것, TOKEN_의, TOKEN_을, TOKEN_를, TOKEN_로, TOKEN_으로, TOKEN_가
+- Update `src/tokenizer.c`:
+  - Add Korean particle mappings
+  - Improve parse_identifier to handle "으로" correctly
+- Extend `include/ast.h`:
+  - Define UpdateNode (table_name, column_name, new_value, where)
+  - Define DeleteNode (table_name, where)
+  - Define WhereClause (column_name, operator, value)
+- Update `src/parser_english.c`:
+  - Implement `parse_english_where_clause()` - parses WHERE conditions
+  - Implement `parse_english_update()` - parses UPDATE statements
+  - Implement `parse_english_delete()` - parses DELETE statements
+- Update `src/parser_korean.c`:
+  - Implement `parse_korean_where_condition()` - parses Korean WHERE (column가 value인)
+  - Implement `parse_korean_update()` - parses Korean UPDATE
+  - Implement `parse_korean_delete()` - parses Korean DELETE
+  - Implement statement type detection (lookahead for 조회/수정/삭제)
+- **Both parsers generate the same AST**
+- Support optional "것" and "컬럼" markers in Korean (equal priority)
+
+**Files to Modify**:
+- `include/tokenizer.h`
+- `src/tokenizer.c`
+- `include/ast.h`
+- `src/ast.c`
+- `src/parser_english.c`
+- `src/parser_korean.c`
+- `tests/test_parser.c`
+
+**Dependencies**: P2.7
+
+**Acceptance Criteria**:
+- [ ] Parses English UPDATE/DELETE correctly
+- [ ] **Parses Korean UPDATE/DELETE correctly**
+- [ ] **Both generate identical AST**
+- [ ] WHERE clause parsing works (English: all operators, Korean: EQUALS)
+- [ ] **"것" and "컬럼" both supported in Korean**
+- [ ] **TOKEN_으로 added for Korean particle variant**
+- [ ] Handles statements without WHERE clause
+- [ ] All tests pass (48/48)
+- [ ] No memory leaks (valgrind clean)
+
+**Git Tag**: `P2.8-P2.9-UPDATE-DELETE-Bilingual`
+
+**Complexity**: Complex
+
+**Status**: ✅ **COMPLETED** (2026-01-12)
+
+---
+
+## Task Category 4: Table Management
+
+### Task P2.10: Table Schema Structure
 **Description**: Define data structures for table schema management.
 
 **Test Implementation**:
@@ -434,13 +510,13 @@
 - [ ] Memory properly managed
 - [ ] All tests pass
 
-**Git Tag**: `P2.8-Table-Schema-Structure`
+**Git Tag**: `P2.10-Table-Schema-Structure`
 
 **Complexity**: Medium
 
 ---
 
-### Task P2.9: Table Catalog and Metadata Storage
+### Task P2.11: Table Catalog and Metadata Storage
 **Description**: Implement table catalog for storing and retrieving table metadata.
 
 **Test Implementation**:
@@ -475,13 +551,13 @@
 - [ ] Duplicate table names rejected
 - [ ] All tests pass
 
-**Git Tag**: `P2.9-Table-Catalog-and-Metadata-Storage`
+**Git Tag**: `P2.11-Table-Catalog-and-Metadata-Storage`
 
 **Complexity**: Complex
 
 ---
 
-### Task P2.10: Row Serialization
+### Task P2.12: Row Serialization
 **Description**: Implement row serialization and deserialization for table data.
 
 **Test Implementation**:
@@ -516,7 +592,7 @@
 - [ ] Memory properly managed
 - [ ] All tests pass
 
-**Git Tag**: `P2.10-Row-Serialization`
+**Git Tag**: `P2.12-Row-Serialization`
 
 **Complexity**: Medium
 
@@ -524,7 +600,7 @@
 
 ## Task Category 4: Query Executor
 
-### Task P2.11: Query Executor Infrastructure
+### Task P2.13: Query Executor Infrastructure
 **Description**: Create the query executor framework.
 
 **Test Implementation**:
@@ -557,13 +633,13 @@
 - [ ] Memory properly managed
 - [ ] All tests pass
 
-**Git Tag**: `P2.11-Query-Executor-Infrastructure`
+**Git Tag**: `P2.13-Query-Executor-Infrastructure`
 
 **Complexity**: Medium
 
 ---
 
-### Task P2.12: CREATE TABLE Executor
+### Task P2.14: CREATE TABLE Executor
 **Description**: Implement execution of CREATE TABLE statements.
 
 **Test Implementation**:
@@ -593,13 +669,13 @@
 - [ ] Proper error for duplicate names
 - [ ] All tests pass
 
-**Git Tag**: `P2.12-CREATE-TABLE-Executor`
+**Git Tag**: `P2.14-CREATE-TABLE-Executor`
 
 **Complexity**: Medium
 
 ---
 
-### Task P2.13: INSERT Executor
+### Task P2.15: INSERT Executor
 **Description**: Implement execution of INSERT statements.
 
 **Test Implementation**:
@@ -633,13 +709,13 @@
 - [ ] Returns row count on success
 - [ ] All tests pass
 
-**Git Tag**: `P2.13-INSERT-Executor`
+**Git Tag**: `P2.15-INSERT-Executor`
 
 **Complexity**: Medium
 
 ---
 
-### Task P2.14: SELECT Executor
+### Task P2.16: SELECT Executor
 **Description**: Implement execution of basic SELECT statements.
 
 **Test Implementation**:
@@ -673,7 +749,7 @@
 - [ ] Returns rows in correct order
 - [ ] All tests pass
 
-**Git Tag**: `P2.14-SELECT-Executor`
+**Git Tag**: `P2.16-SELECT-Executor`
 
 **Complexity**: Medium
 
@@ -681,7 +757,7 @@
 
 ## Task Category 5: REPL Interface
 
-### Task P2.15: Basic REPL Loop
+### Task P2.17: Basic REPL Loop
 **Description**: Implement the Read-Eval-Print Loop for interactive SQL execution.
 
 **Test Implementation**:
@@ -715,13 +791,13 @@
 - [ ] Errors displayed clearly
 - [ ] All tests pass
 
-**Git Tag**: `P2.15-Basic-REPL-Loop`
+**Git Tag**: `P2.17-Basic-REPL-Loop`
 
 **Complexity**: Medium
 
 ---
 
-### Task P2.16: Result Formatting
+### Task P2.18: Result Formatting
 **Description**: Implement formatted output for query results.
 
 **Test Implementation**:
@@ -753,13 +829,13 @@
 - [ ] Empty result handled gracefully
 - [ ] All tests pass
 
-**Git Tag**: `P2.16-Result-Formatting`
+**Git Tag**: `P2.18-Result-Formatting`
 
 **Complexity**: Simple
 
 ---
 
-### Task P2.17: Meta Commands
+### Task P2.19: Meta Commands
 **Description**: Implement meta commands for REPL (.tables, .schema, .exit).
 
 **Test Implementation**:
@@ -791,7 +867,7 @@
 - [ ] Unknown commands show error
 - [ ] All tests pass
 
-**Git Tag**: `P2.17-Meta-Commands`
+**Git Tag**: `P2.19-Meta-Commands`
 
 **Complexity**: Simple
 
@@ -799,7 +875,7 @@
 
 ## Task Category 6: Integration and Documentation
 
-### Task P2.18: End-to-End Integration Tests
+### Task P2.20: End-to-End Integration Tests
 **Description**: Create comprehensive integration tests for Phase 2 functionality.
 
 **Test Implementation**:
@@ -828,13 +904,13 @@
 - [ ] All edge cases handled
 - [ ] All tests pass
 
-**Git Tag**: `P2.18-End-to-End-Integration-Tests`
+**Git Tag**: `P2.20-End-to-End-Integration-Tests`
 
 **Complexity**: Complex
 
 ---
 
-### Task P2.19: Phase 2 Demo Program
+### Task P2.21: Phase 2 Demo Program
 **Description**: Create a demo program showcasing Phase 2 functionality.
 
 **Test Implementation**:
@@ -851,7 +927,7 @@
 **Files to Create**:
 - `src/demo_phase2.c`
 
-**Dependencies**: P2.18
+**Dependencies**: P2.20
 
 **Acceptance Criteria**:
 - [ ] Demo compiles and runs
@@ -859,13 +935,13 @@
 - [ ] Output is clear and informative
 - [ ] No errors or warnings
 
-**Git Tag**: `P2.19-Phase-2-Demo-Program`
+**Git Tag**: `P2.21-Phase-2-Demo-Program`
 
 **Complexity**: Simple
 
 ---
 
-### Task P2.20: Phase 2 Documentation
+### Task P2.22: Phase 2 Documentation
 **Description**: Document all Phase 2 implementations in the docs folder.
 
 **Test Implementation**:
@@ -882,9 +958,9 @@
 - Include code examples and diagrams where helpful
 
 **Files to Create**:
-- `docs/phase2/P2.1.md` through `docs/phase2/P2.19.md`
+- `docs/phase2/P2.1.md` through `docs/phase2/P2.21.md`
 
-**Dependencies**: P2.19
+**Dependencies**: P2.21
 
 **Acceptance Criteria**:
 - [ ] All tasks documented in Korean
@@ -892,7 +968,7 @@
 - [ ] Code examples included
 - [ ] Implementation details described
 
-**Git Tag**: `P2.20-Phase-2-Documentation`
+**Git Tag**: `P2.22-Phase-2-Documentation`
 
 **Complexity**: Medium
 
@@ -900,32 +976,34 @@
 
 ## Task Summary
 
-### Total Tasks: 20
+### Total Tasks: 22
 
 **By Complexity**:
 - Simple: 4 tasks
 - Medium: 14 tasks
-- Complex: 2 tasks
+- Complex: 4 tasks
 
 **By Category**:
 - SQL Tokenizer: 2 tasks (P2.1 - P2.2)
 - AST and Parser: 5 tasks (P2.3 - P2.7)
-- Table Management: 3 tasks (P2.8 - P2.10)
-- Query Executor: 4 tasks (P2.11 - P2.14)
-- REPL Interface: 3 tasks (P2.15 - P2.17)
-- Integration & Docs: 3 tasks (P2.18 - P2.20)
+- UPDATE/DELETE Statements: 1 task (P2.8-P2.9) ✅ **COMPLETED**
+- Table Management: 3 tasks (P2.10 - P2.12)
+- Query Executor: 4 tasks (P2.13 - P2.16)
+- REPL Interface: 3 tasks (P2.17 - P2.19)
+- Integration & Docs: 3 tasks (P2.20 - P2.22)
 
 ---
 
 ## Recommended Implementation Order
 
-1. **Tokenizer** (P2.1 → P2.2): Build lexical analysis
-2. **Parser Foundation** (P2.3 → P2.4): AST and parser infrastructure
-3. **Statement Parsers** (P2.5 → P2.7): Parse CREATE, INSERT, SELECT
-4. **Table Layer** (P2.8 → P2.10): Schema, catalog, row handling
-5. **Executor** (P2.11 → P2.14): Execute statements
-6. **REPL** (P2.15 → P2.17): User interface
-7. **Integration** (P2.18 → P2.20): Testing and documentation
+1. **Tokenizer** (P2.1 → P2.2): Build lexical analysis ✅
+2. **Parser Foundation** (P2.3 → P2.4): AST and parser infrastructure ✅
+3. **Statement Parsers** (P2.5 → P2.7): Parse CREATE, INSERT, SELECT ✅
+4. **UPDATE/DELETE Parser** (P2.8-P2.9): Parse UPDATE, DELETE with WHERE ✅
+5. **Table Layer** (P2.10 → P2.12): Schema, catalog, row handling
+6. **Executor** (P2.13 → P2.16): Execute statements
+7. **REPL** (P2.17 → P2.19): User interface
+8. **Integration** (P2.20 → P2.22): Testing and documentation
 
 ---
 
