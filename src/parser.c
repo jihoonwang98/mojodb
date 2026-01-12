@@ -257,21 +257,3 @@ char* parser_get_errors(Parser* parser) {
 
     return result;
 }
-
-/* ============================================================
- * Stub Implementations (to be replaced in P2.5-P2.7)
- * ============================================================ */
-
-ASTNode* parse_english_statement(Parser* parser) {
-    // Stub implementation for P2.4
-    // This will be properly implemented in P2.5-P2.7
-    (void)parser; // Suppress unused parameter warning
-    return NULL;
-}
-
-ASTNode* parse_korean_statement(Parser* parser) {
-    // Stub implementation for P2.4
-    // This will be properly implemented in P2.5-P2.7
-    (void)parser; // Suppress unused parameter warning
-    return NULL;
-}

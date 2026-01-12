@@ -368,6 +368,248 @@ void test_parser_mixed_language_tokens(void) {
 }
 
 /* ============================================================
+ * Test Cases: Actual Parsing - CREATE TABLE
+ * ============================================================ */
+
+void test_parse_english_create_table_simple(void) {
+    Parser* parser = NULL;
+    parser_init("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_CREATE_TABLE, ast->type);
+
+    CreateTableNode* create = (CreateTableNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", create->table_name);
+    TEST_ASSERT_EQUAL(2, create->column_count);
+
+    // First column: id INTEGER PRIMARY KEY
+    TEST_ASSERT_EQUAL_STRING("id", create->columns[0].column_name);
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, create->columns[0].type);
+    TEST_ASSERT_TRUE(create->columns[0].is_primary_key);
+
+    // Second column: name TEXT
+    TEST_ASSERT_EQUAL_STRING("name", create->columns[1].column_name);
+    TEST_ASSERT_EQUAL(TYPE_TEXT, create->columns[1].type);
+    TEST_ASSERT_FALSE(create->columns[1].is_primary_key);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_create_table_simple(void) {
+    Parser* parser = NULL;
+    parser_init("users 테이블 생성 (id 정수 기본 키, name 문자열)", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_CREATE_TABLE, ast->type);
+
+    CreateTableNode* create = (CreateTableNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", create->table_name);
+    TEST_ASSERT_EQUAL(2, create->column_count);
+
+    // First column: id 정수 기본 키
+    TEST_ASSERT_EQUAL_STRING("id", create->columns[0].column_name);
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, create->columns[0].type);
+    TEST_ASSERT_TRUE(create->columns[0].is_primary_key);
+
+    // Second column: name 문자열
+    TEST_ASSERT_EQUAL_STRING("name", create->columns[1].column_name);
+    TEST_ASSERT_EQUAL(TYPE_TEXT, create->columns[1].type);
+    TEST_ASSERT_FALSE(create->columns[1].is_primary_key);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_create_table_korean_table_name(void) {
+    Parser* parser = NULL;
+    parser_init("사용자 테이블 생성 (아이디 정수 기본 키, 이름 문자열)", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_CREATE_TABLE, ast->type);
+
+    CreateTableNode* create = (CreateTableNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("사용자", create->table_name);
+    TEST_ASSERT_EQUAL(2, create->column_count);
+    TEST_ASSERT_EQUAL_STRING("아이디", create->columns[0].column_name);
+    TEST_ASSERT_EQUAL_STRING("이름", create->columns[1].column_name);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * Test Cases: Actual Parsing - INSERT
+ * ============================================================ */
+
+void test_parse_english_insert_simple(void) {
+    Parser* parser = NULL;
+    parser_init("INSERT INTO users VALUES (1, 'Alice');", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_INSERT, ast->type);
+
+    InsertNode* insert = (InsertNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", insert->table_name);
+    TEST_ASSERT_EQUAL(2, insert->value_count);
+    TEST_ASSERT_NULL(insert->columns); // No column list = all columns
+
+    // First value: 1 (integer)
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, insert->values[0]->type);
+    TEST_ASSERT_EQUAL(1, insert->values[0]->data.integer_value);
+
+    // Second value: 'Alice' (text)
+    TEST_ASSERT_EQUAL(TYPE_TEXT, insert->values[1]->type);
+    TEST_ASSERT_EQUAL_STRING("Alice", insert->values[1]->data.text_value);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_insert_simple(void) {
+    Parser* parser = NULL;
+    parser_init("users에 (1, 'Alice') 삽입", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_INSERT, ast->type);
+
+    InsertNode* insert = (InsertNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", insert->table_name);
+    TEST_ASSERT_EQUAL(2, insert->value_count);
+
+    // First value: 1 (integer)
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, insert->values[0]->type);
+    TEST_ASSERT_EQUAL(1, insert->values[0]->data.integer_value);
+
+    // Second value: 'Alice' (text)
+    TEST_ASSERT_EQUAL(TYPE_TEXT, insert->values[1]->type);
+    TEST_ASSERT_EQUAL_STRING("Alice", insert->values[1]->data.text_value);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_insert_korean_string(void) {
+    Parser* parser = NULL;
+    parser_init("사용자에 (1, '홍길동') 삽입", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_INSERT, ast->type);
+
+    InsertNode* insert = (InsertNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("사용자", insert->table_name);
+    TEST_ASSERT_EQUAL(2, insert->value_count);
+
+    // Korean string literal
+    TEST_ASSERT_EQUAL(TYPE_TEXT, insert->values[1]->type);
+    TEST_ASSERT_EQUAL_STRING("홍길동", insert->values[1]->data.text_value);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * Test Cases: Actual Parsing - SELECT
+ * ============================================================ */
+
+void test_parse_english_select_all(void) {
+    Parser* parser = NULL;
+    parser_init("SELECT * FROM users;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+
+    SelectNode* select = (SelectNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", select->table_name);
+    TEST_ASSERT_NULL(select->columns); // * means all columns
+    TEST_ASSERT_EQUAL(0, select->column_count);
+    TEST_ASSERT_NULL(select->where); // No WHERE clause
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_english_select_columns(void) {
+    Parser* parser = NULL;
+    parser_init("SELECT id, name FROM users;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+
+    SelectNode* select = (SelectNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", select->table_name);
+    TEST_ASSERT_NOT_NULL(select->columns);
+    TEST_ASSERT_EQUAL(2, select->column_count);
+    TEST_ASSERT_EQUAL_STRING("id", select->columns[0]);
+    TEST_ASSERT_EQUAL_STRING("name", select->columns[1]);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_select_all(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 모든 컬럼 조회", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+
+    SelectNode* select = (SelectNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", select->table_name);
+    TEST_ASSERT_NULL(select->columns); // 모든 컬럼 = all columns
+    TEST_ASSERT_EQUAL(0, select->column_count);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_select_columns(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 id, name 조회", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+
+    SelectNode* select = (SelectNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", select->table_name);
+    TEST_ASSERT_NOT_NULL(select->columns);
+    TEST_ASSERT_EQUAL(2, select->column_count);
+    TEST_ASSERT_EQUAL_STRING("id", select->columns[0]);
+    TEST_ASSERT_EQUAL_STRING("name", select->columns[1]);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_select_korean_table(void) {
+    Parser* parser = NULL;
+    parser_init("사용자에서 아이디, 이름 조회", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+
+    SelectNode* select = (SelectNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("사용자", select->table_name);
+    TEST_ASSERT_EQUAL(2, select->column_count);
+    TEST_ASSERT_EQUAL_STRING("아이디", select->columns[0]);
+    TEST_ASSERT_EQUAL_STRING("이름", select->columns[1]);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -410,6 +652,23 @@ int main(void) {
     RUN_TEST(test_parser_whitespace_handling);
     RUN_TEST(test_parser_utf8_identifier);
     RUN_TEST(test_parser_mixed_language_tokens);
+
+    /* Actual Parsing Tests - CREATE TABLE */
+    RUN_TEST(test_parse_english_create_table_simple);
+    RUN_TEST(test_parse_korean_create_table_simple);
+    RUN_TEST(test_parse_korean_create_table_korean_table_name);
+
+    /* Actual Parsing Tests - INSERT */
+    RUN_TEST(test_parse_english_insert_simple);
+    RUN_TEST(test_parse_korean_insert_simple);
+    RUN_TEST(test_parse_korean_insert_korean_string);
+
+    /* Actual Parsing Tests - SELECT */
+    RUN_TEST(test_parse_english_select_all);
+    RUN_TEST(test_parse_english_select_columns);
+    RUN_TEST(test_parse_korean_select_all);
+    RUN_TEST(test_parse_korean_select_columns);
+    RUN_TEST(test_parse_korean_select_korean_table);
 
     return UNITY_END();
 }
