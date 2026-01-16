@@ -755,9 +755,97 @@
 
 ---
 
+### Task P2.17: UPDATE Executor
+**Description**: Implement execution of UPDATE statements with WHERE clause support.
+
+**Test Implementation**:
+- Update `tests/test_executor.c`
+- Test UPDATE with WHERE clause
+- Test UPDATE without WHERE clause (update all rows)
+- Test UPDATE with no matching rows
+- Test error on table not found
+- Test error on invalid column name
+- Test PRIMARY KEY update validation
+
+**Implementation Details**:
+- Implement `execute_update(executor, node)` - executes UPDATE
+- Look up table in catalog
+- Validate column name exists
+- Use B-tree cursor to scan table
+- For each row:
+  - Deserialize row
+  - Evaluate WHERE condition (if present)
+  - If matches: update column value and serialize back
+  - Write updated row to B-tree
+- Return result with updated row count
+- Handle PRIMARY KEY updates (if updating key column, validate uniqueness)
+
+**Files to Create**:
+- Update `src/executor.c`
+- Update `tests/test_executor.c`
+
+**Dependencies**: P2.16, P2.8-P2.9 (UPDATE AST)
+
+**Acceptance Criteria**:
+- [ ] UPDATE with WHERE updates only matching rows
+- [ ] UPDATE without WHERE updates all rows
+- [ ] Returns correct updated row count
+- [ ] Validates table and column names
+- [ ] PRIMARY KEY uniqueness enforced on updates
+- [ ] All tests pass
+
+**Git Tag**: `P2.17-UPDATE-Executor`
+
+**Complexity**: Medium
+
+---
+
+### Task P2.18: DELETE Executor
+**Description**: Implement execution of DELETE statements with WHERE clause support.
+
+**Test Implementation**:
+- Update `tests/test_executor.c`
+- Test DELETE with WHERE clause
+- Test DELETE without WHERE clause (delete all rows)
+- Test DELETE with no matching rows
+- Test error on table not found
+- Test DELETE preserves other rows
+
+**Implementation Details**:
+- Implement `execute_delete(executor, node)` - executes DELETE
+- Look up table in catalog
+- Use B-tree cursor to scan table
+- Collect keys of rows to delete:
+  - Deserialize row
+  - Evaluate WHERE condition (if present)
+  - If matches: collect PRIMARY KEY value
+- Delete rows by key from B-tree (btree_delete)
+- Return result with deleted row count
+- Note: Scan first, then delete to avoid cursor invalidation
+
+**Files to Create**:
+- Update `src/executor.c`
+- Update `tests/test_executor.c`
+
+**Dependencies**: P2.16, P2.8-P2.9 (DELETE AST)
+
+**Acceptance Criteria**:
+- [ ] DELETE with WHERE deletes only matching rows
+- [ ] DELETE without WHERE deletes all rows
+- [ ] Returns correct deleted row count
+- [ ] Validates table name
+- [ ] Other rows remain intact
+- [ ] All tests pass
+
+**Git Tag**: `P2.18-DELETE-Executor`
+
+**Complexity**: Medium
+
+---
+
 ## Task Category 5: REPL Interface
 
-### Task P2.17: Basic REPL Loop
+### Task P2.19: Basic REPL Loop
 **Description**: Implement the Read-Eval-Print Loop for interactive SQL execution.
 
 **Test Implementation**:
@@ -782,7 +870,7 @@
 - `src/repl.c`
 - `tests/test_repl.c`
 
-**Dependencies**: P2.14
+**Dependencies**: P2.14, P2.17-P2.18 (UPDATE/DELETE executors)
 
 **Acceptance Criteria**:
 - [ ] REPL starts and accepts input
@@ -791,13 +879,13 @@
 - [ ] Errors displayed clearly
 - [ ] All tests pass
 
-**Git Tag**: `P2.17-Basic-REPL-Loop`
+**Git Tag**: `P2.19-Basic-REPL-Loop`
 
 **Complexity**: Medium
 
 ---
 
-### Task P2.18: Result Formatting
+### Task P2.20: Result Formatting
 **Description**: Implement formatted output for query results.
 
 **Test Implementation**:
@@ -829,13 +917,13 @@
 - [ ] Empty result handled gracefully
 - [ ] All tests pass
 
-**Git Tag**: `P2.18-Result-Formatting`
+**Git Tag**: `P2.20-Result-Formatting`
 
 **Complexity**: Simple
 
 ---
 
-### Task P2.19: Meta Commands
+### Task P2.21: Meta Commands
 **Description**: Implement meta commands for REPL (.tables, .schema, .exit).
 
 **Test Implementation**:
@@ -857,7 +945,7 @@
 - Update `src/repl.c`
 - Update `tests/test_repl.c`
 
-**Dependencies**: P2.16
+**Dependencies**: P2.18
 
 **Acceptance Criteria**:
 - [ ] .tables lists all tables
@@ -867,7 +955,7 @@
 - [ ] Unknown commands show error
 - [ ] All tests pass
 
-**Git Tag**: `P2.19-Meta-Commands`
+**Git Tag**: `P2.21-Meta-Commands`
 
 **Complexity**: Simple
 
@@ -875,7 +963,7 @@
 
 ## Task Category 6: Integration and Documentation
 
-### Task P2.20: End-to-End Integration Tests
+### Task P2.22: End-to-End Integration Tests
 **Description**: Create comprehensive integration tests for Phase 2 functionality.
 
 **Test Implementation**:
@@ -895,7 +983,7 @@
 **Files to Create**:
 - `tests/test_phase2_integration.c`
 
-**Dependencies**: P2.17
+**Dependencies**: P2.19
 
 **Acceptance Criteria**:
 - [ ] Complete CRUD workflow works
@@ -904,13 +992,13 @@
 - [ ] All edge cases handled
 - [ ] All tests pass
 
-**Git Tag**: `P2.20-End-to-End-Integration-Tests`
+**Git Tag**: `P2.22-End-to-End-Integration-Tests`
 
 **Complexity**: Complex
 
 ---
 
-### Task P2.21: Phase 2 Demo Program
+### Task P2.23: Phase 2 Demo Program
 **Description**: Create a demo program showcasing Phase 2 functionality.
 
 **Test Implementation**:
@@ -927,7 +1015,7 @@
 **Files to Create**:
 - `src/demo_phase2.c`
 
-**Dependencies**: P2.20
+**Dependencies**: P2.22
 
 **Acceptance Criteria**:
 - [ ] Demo compiles and runs
@@ -935,13 +1023,13 @@
 - [ ] Output is clear and informative
 - [ ] No errors or warnings
 
-**Git Tag**: `P2.21-Phase-2-Demo-Program`
+**Git Tag**: `P2.23-Phase-2-Demo-Program`
 
 **Complexity**: Simple
 
 ---
 
-### Task P2.22: Phase 2 Documentation
+### Task P2.24: Phase 2 Documentation
 **Description**: Document all Phase 2 implementations in the docs folder.
 
 **Test Implementation**:
@@ -958,9 +1046,9 @@
 - Include code examples and diagrams where helpful
 
 **Files to Create**:
-- `docs/phase2/P2.1.md` through `docs/phase2/P2.21.md`
+- `docs/phase2/P2.1.md` through `docs/phase2/P2.23.md`
 
-**Dependencies**: P2.21
+**Dependencies**: P2.23
 
 **Acceptance Criteria**:
 - [ ] All tasks documented in Korean
@@ -968,7 +1056,7 @@
 - [ ] Code examples included
 - [ ] Implementation details described
 
-**Git Tag**: `P2.22-Phase-2-Documentation`
+**Git Tag**: `P2.24-Phase-2-Documentation`
 
 **Complexity**: Medium
 
@@ -976,21 +1064,21 @@
 
 ## Task Summary
 
-### Total Tasks: 22
+### Total Tasks: 24
 
 **By Complexity**:
 - Simple: 4 tasks
-- Medium: 14 tasks
+- Medium: 16 tasks
 - Complex: 4 tasks
 
 **By Category**:
 - SQL Tokenizer: 2 tasks (P2.1 - P2.2)
 - AST and Parser: 5 tasks (P2.3 - P2.7)
 - UPDATE/DELETE Statements: 1 task (P2.8-P2.9) ✅ **COMPLETED**
-- Table Management: 3 tasks (P2.10 - P2.12)
-- Query Executor: 4 tasks (P2.13 - P2.16)
-- REPL Interface: 3 tasks (P2.17 - P2.19)
-- Integration & Docs: 3 tasks (P2.20 - P2.22)
+- Table Management: 3 tasks (P2.10 - P2.12) ✅ **COMPLETED**
+- Query Executor: 6 tasks (P2.13 - P2.18)
+- REPL Interface: 3 tasks (P2.19 - P2.21)
+- Integration & Docs: 3 tasks (P2.22 - P2.24)
 
 ---
 
@@ -1000,20 +1088,22 @@
 2. **Parser Foundation** (P2.3 → P2.4): AST and parser infrastructure ✅
 3. **Statement Parsers** (P2.5 → P2.7): Parse CREATE, INSERT, SELECT ✅
 4. **UPDATE/DELETE Parser** (P2.8-P2.9): Parse UPDATE, DELETE with WHERE ✅
-5. **Table Layer** (P2.10 → P2.12): Schema, catalog, row handling
-6. **Executor** (P2.13 → P2.16): Execute statements
-7. **REPL** (P2.17 → P2.19): User interface
-8. **Integration** (P2.20 → P2.22): Testing and documentation
+5. **Table Layer** (P2.10 → P2.12): Schema, catalog, row handling ✅
+6. **Executor** (P2.13 → P2.18): Execute CREATE, INSERT, SELECT, UPDATE, DELETE
+7. **REPL** (P2.19 → P2.21): User interface
+8. **Integration** (P2.22 → P2.24): Testing and documentation
 
 ---
 
 ## Phase 2 Completion Checklist
 
 When all tasks are complete, verify:
-- [ ] Can parse CREATE TABLE, INSERT, SELECT statements
+- [ ] Can parse CREATE TABLE, INSERT, SELECT, UPDATE, DELETE statements
 - [ ] Can create tables with INTEGER and TEXT columns
 - [ ] Can insert data into tables
 - [ ] Can retrieve data with SELECT
+- [ ] Can update data with UPDATE (with/without WHERE)
+- [ ] Can delete data with DELETE (with/without WHERE)
 - [ ] REPL accepts and executes SQL
 - [ ] Meta commands (.tables, .schema, .exit) work
 - [ ] Data persists across restarts
@@ -1029,9 +1119,12 @@ When all tasks are complete, verify:
 ## Next Steps After Phase 2
 
 After completing Phase 2, you'll be ready for:
-- **Phase 3**: WHERE clause support for conditional queries
-- Comparison operators (=, !=, <, >, <=, >=)
-- Logical operators (AND, OR)
-- UPDATE and DELETE with WHERE conditions
+- **Phase 3**: Advanced query features and optimizations
+- Complex WHERE clause support (multiple conditions, AND/OR logic)
+- Comparison operators beyond EQUALS (!=, <, >, <=, >=)
+- Query optimization (index usage, query planning)
+- JOIN operations (INNER JOIN, LEFT JOIN)
+- Aggregation functions (COUNT, SUM, AVG, MIN, MAX)
+- GROUP BY and HAVING clauses
 
-The SQL parser and executor built in Phase 2 will be extended to support filtering!
+The SQL parser and executor built in Phase 2 provide the foundation for these advanced features!
