@@ -1,0 +1,105 @@
+#ifndef MOJODB_REPL_H
+#define MOJODB_REPL_H
+
+#include "common.h"
+#include "catalog.h"
+#include "executor.h"
+#include "parser.h"
+#include "pager.h"
+
+/*
+ * MojoDB REPL (Read-Eval-Print Loop)
+ *
+ * Interactive SQL interface for MojoDB.
+ * Supports multi-line input, statement completion detection, and meta commands.
+ */
+
+/* ============================================================
+ * REPL Structure
+ * ============================================================ */
+
+/**
+ * REPL context structure.
+ *
+ * Holds database connection, executor, and REPL state.
+ */
+typedef struct {
+    char* db_filename;          // Database filename
+    Pager* pager;               // Pager instance
+    Catalog* catalog;           // Table catalog
+    Executor* executor;         // Query executor
+    bool running;               // REPL running flag
+} REPL;
+
+/* ============================================================
+ * REPL Functions
+ * ============================================================ */
+
+/**
+ * Initialize REPL with a database file.
+ *
+ * Opens or creates the database file and initializes all components.
+ *
+ * @param db_filename Database file path
+ * @param repl_out Output pointer for REPL instance
+ * @return STATUS_SUCCESS or error status
+ */
+Status repl_init(const char* db_filename, REPL** repl_out);
+
+/**
+ * Run the main REPL loop.
+ *
+ * Reads user input, executes SQL statements, and displays results.
+ * Continues until user exits with .exit or EOF.
+ *
+ * @param repl REPL instance
+ * @return STATUS_SUCCESS or error status
+ */
+Status repl_run(REPL* repl);
+
+/**
+ * Execute a single SQL statement.
+ *
+ * Parses and executes the SQL, then displays the result.
+ *
+ * @param repl REPL instance
+ * @param sql SQL statement to execute
+ * @return STATUS_SUCCESS or error status
+ */
+Status repl_execute(REPL* repl, const char* sql);
+
+/**
+ * Clean up and free REPL resources.
+ *
+ * Closes database, frees all resources.
+ *
+ * @param repl REPL instance to free
+ */
+void repl_free(REPL* repl);
+
+/* ============================================================
+ * Display Functions
+ * ============================================================ */
+
+/**
+ * Display execution result to user.
+ *
+ * Shows result set as formatted table or displays error message.
+ *
+ * @param result Execution result to display
+ */
+void repl_display_result(const ExecuteResult* result);
+
+/**
+ * Display welcome message.
+ */
+void repl_display_welcome(void);
+
+/**
+ * Display prompt for user input.
+ *
+ * @param multi_line True if continuing multi-line statement
+ */
+void repl_display_prompt(bool multi_line);
+
+#endif /* MOJODB_REPL_H */

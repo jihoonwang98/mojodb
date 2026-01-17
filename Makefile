@@ -25,8 +25,11 @@ TEST_BINS = $(TEST_SRCS:$(TEST_DIR)/%.c=$(BUILD_DIR)/%)
 # Demo program
 DEMO_BIN = $(BUILD_DIR)/demo_phase1
 
+# Main MojoDB executable
+MOJODB_BIN = $(BUILD_DIR)/mojodb
+
 # Default target
-all: $(BUILD_DIR) $(OBJS)
+all: $(BUILD_DIR) $(OBJS) $(MOJODB_BIN)
 	@echo "Build complete."
 
 # Create build directory
@@ -42,16 +45,22 @@ $(UNITY_OBJ): $(UNITY_DIR)/unity.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -I$(UNITY_DIR) -c $< -o $@
 
 # Compile and link test executables
-# Exclude demo_phase1.o to avoid duplicate main
-TEST_OBJS = $(filter-out $(BUILD_DIR)/demo_phase1.o, $(OBJS))
+# Exclude demo_phase1.o and main.o to avoid duplicate main
+TEST_OBJS = $(filter-out $(BUILD_DIR)/demo_phase1.o $(BUILD_DIR)/main.o, $(OBJS))
 $(BUILD_DIR)/test_%: $(TEST_DIR)/test_%.c $(TEST_OBJS) $(UNITY_OBJ) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(TEST_INCLUDES) $< $(TEST_OBJS) $(UNITY_OBJ) -o $@
 
 # Compile and link demo program
-# Exclude demo_phase1.o from OBJS to avoid duplicate main
-DEMO_OBJS = $(filter-out $(BUILD_DIR)/demo_phase1.o, $(OBJS))
+# Exclude demo_phase1.o and main.o from OBJS to avoid duplicate main
+DEMO_OBJS = $(filter-out $(BUILD_DIR)/demo_phase1.o $(BUILD_DIR)/main.o, $(OBJS))
 $(DEMO_BIN): $(SRC_DIR)/demo_phase1.c $(DEMO_OBJS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(INCLUDES) $< $(DEMO_OBJS) -o $@
+
+# Compile and link main MojoDB executable
+# Exclude demo_phase1.o and main.o from OBJS, then add main.c
+MAIN_OBJS = $(filter-out $(BUILD_DIR)/demo_phase1.o $(BUILD_DIR)/main.o, $(OBJS))
+$(MOJODB_BIN): $(SRC_DIR)/main.c $(MAIN_OBJS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(INCLUDES) $< $(MAIN_OBJS) -o $@
 
 # Build demo program
 demo: $(DEMO_BIN)
@@ -61,6 +70,11 @@ demo: $(DEMO_BIN)
 run-demo: $(DEMO_BIN)
 	@echo "Running Phase 1 demo..."
 	@$(DEMO_BIN)
+
+# Run MojoDB REPL
+run: $(MOJODB_BIN)
+	@echo "Starting MojoDB..."
+	@$(MOJODB_BIN)
 
 # Run all tests
 test: $(TEST_BINS)
@@ -90,4 +104,4 @@ valgrind: $(TEST_BINS)
 clean:
 	rm -rf $(BUILD_DIR)/*
 
-.PHONY: all test clean valgrind demo run-demo
+.PHONY: all test clean valgrind demo run-demo run
