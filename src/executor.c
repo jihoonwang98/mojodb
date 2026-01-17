@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../include/executor.h"
 #include "../include/btree.h"
+#include "../include/buffer_pool.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -353,6 +354,9 @@ ExecuteResult* execute_insert(Executor* executor, InsertNode* node) {
     btree.root_page_num = entry->root_page;
 
     Status status = btree_insert(&btree, key, buffer, schema->row_size);
+
+    // Update catalog's root page in case of split
+    entry->root_page = btree.root_page_num;
 
     // Cleanup
     free(buffer);

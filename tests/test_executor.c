@@ -630,6 +630,333 @@ void test_execute_select_invalid_column(void) {
 }
 
 /* ============================================================
+ * UPDATE Executor Tests
+ * ============================================================ */
+
+void test_execute_update_simple(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "inventory";
+    create_node.column_count = 3;
+    create_node.columns = malloc(3 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "name";
+    create_node.columns[1].type = TYPE_TEXT;
+    create_node.columns[1].is_primary_key = false;
+    create_node.columns[2].column_name = "quantity";
+    create_node.columns[2].type = TYPE_INTEGER;
+    create_node.columns[2].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, create_result->status);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert test data
+    InsertNode insert_node;
+    insert_node.type = AST_INSERT;
+    insert_node.table_name = "inventory";
+    insert_node.columns = NULL;
+    insert_node.column_count = 0;
+    insert_node.value_count = 3;
+    insert_node.values = malloc(3 * sizeof(Value*));
+    insert_node.values[0] = value_create_integer(1);
+    insert_node.values[1] = value_create_text("Widget");
+    insert_node.values[2] = value_create_integer(10);
+
+    ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, insert_result->status);
+    execute_result_free(insert_result);
+    value_free(insert_node.values[0]);
+    value_free(insert_node.values[1]);
+    value_free(insert_node.values[2]);
+    free(insert_node.values);
+
+    // UPDATE inventory SET quantity = 20 WHERE id = 1
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "inventory";
+    update_node.column_name = "quantity";
+    update_node.new_value = value_create_integer(20);
+    update_node.where = where_clause_create("id", TOKEN_EQUALS, value_create_integer(1));
+
+    ExecuteResult* update_result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_NOT_NULL(update_result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, update_result->status);
+    TEST_ASSERT_EQUAL(1, update_result->rows_affected);
+
+    value_free(update_node.new_value);
+    where_clause_free(update_node.where);
+    execute_result_free(update_result);
+
+    // Verify update with SELECT
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "inventory";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, select_result->status);
+    TEST_ASSERT_EQUAL(1, select_result->result_set->row_count);
+    TEST_ASSERT_EQUAL(20, select_result->result_set->rows[0][2]->data.integer_value);
+
+    execute_result_free(select_result);
+}
+
+void test_execute_update_table_not_found(void) {
+    // UPDATE nonexistent SET col = 1
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "nonexistent";
+    update_node.column_name = "col";
+    update_node.new_value = value_create_integer(1);
+    update_node.where = NULL;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_ERROR, result->status);
+
+    value_free(update_node.new_value);
+    execute_result_free(result);
+}
+
+void test_execute_update_column_not_found(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "settings";
+    create_node.column_count = 1;
+    create_node.columns = malloc(1 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // UPDATE settings SET invalid_col = 1
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "settings";
+    update_node.column_name = "invalid_col";
+    update_node.new_value = value_create_integer(1);
+    update_node.where = NULL;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_ERROR, result->status);
+
+    value_free(update_node.new_value);
+    execute_result_free(result);
+}
+
+void test_execute_update_type_mismatch(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "config";
+    create_node.column_count = 2;
+    create_node.columns = malloc(2 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "count";
+    create_node.columns[1].type = TYPE_INTEGER;
+    create_node.columns[1].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // UPDATE config SET count = 'text' (type mismatch)
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "config";
+    update_node.column_name = "count";
+    update_node.new_value = value_create_text("text");
+    update_node.where = NULL;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_ERROR, result->status);
+
+    value_free(update_node.new_value);
+    execute_result_free(result);
+}
+
+/* ============================================================
+ * DELETE Executor Tests
+ * ============================================================ */
+
+void test_execute_delete_simple(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "logs";
+    create_node.column_count = 2;
+    create_node.columns = malloc(2 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "message";
+    create_node.columns[1].type = TYPE_TEXT;
+    create_node.columns[1].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert test data
+    InsertNode insert_node1;
+    insert_node1.type = AST_INSERT;
+    insert_node1.table_name = "logs";
+    insert_node1.columns = NULL;
+    insert_node1.column_count = 0;
+    insert_node1.value_count = 2;
+    insert_node1.values = malloc(2 * sizeof(Value*));
+    insert_node1.values[0] = value_create_integer(1);
+    insert_node1.values[1] = value_create_text("Log entry 1");
+
+    ExecuteResult* insert_result1 = executor_execute(executor, (ASTNode*)&insert_node1);
+    execute_result_free(insert_result1);
+    value_free(insert_node1.values[0]);
+    value_free(insert_node1.values[1]);
+    free(insert_node1.values);
+
+    InsertNode insert_node2;
+    insert_node2.type = AST_INSERT;
+    insert_node2.table_name = "logs";
+    insert_node2.columns = NULL;
+    insert_node2.column_count = 0;
+    insert_node2.value_count = 2;
+    insert_node2.values = malloc(2 * sizeof(Value*));
+    insert_node2.values[0] = value_create_integer(2);
+    insert_node2.values[1] = value_create_text("Log entry 2");
+
+    ExecuteResult* insert_result2 = executor_execute(executor, (ASTNode*)&insert_node2);
+    execute_result_free(insert_result2);
+    value_free(insert_node2.values[0]);
+    value_free(insert_node2.values[1]);
+    free(insert_node2.values);
+
+    // DELETE FROM logs WHERE id = 1
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "logs";
+    delete_node.where = where_clause_create("id", TOKEN_EQUALS, value_create_integer(1));
+
+    ExecuteResult* delete_result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_NOT_NULL(delete_result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, delete_result->status);
+    TEST_ASSERT_EQUAL(1, delete_result->rows_affected);
+
+    where_clause_free(delete_node.where);
+    execute_result_free(delete_result);
+
+    // Verify deletion with SELECT
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "logs";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, select_result->status);
+    TEST_ASSERT_EQUAL(1, select_result->result_set->row_count);
+    TEST_ASSERT_EQUAL(2, select_result->result_set->rows[0][0]->data.integer_value);
+
+    execute_result_free(select_result);
+}
+
+void test_execute_delete_table_not_found(void) {
+    // DELETE FROM nonexistent
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "nonexistent";
+    delete_node.where = NULL;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_ERROR, result->status);
+
+    execute_result_free(result);
+}
+
+void test_execute_delete_all_rows(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "temp";
+    create_node.column_count = 1;
+    create_node.columns = malloc(1 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert multiple rows
+    for (int i = 1; i <= 3; i++) {
+        InsertNode insert_node;
+        insert_node.type = AST_INSERT;
+        insert_node.table_name = "temp";
+        insert_node.columns = NULL;
+        insert_node.column_count = 0;
+        insert_node.value_count = 1;
+        insert_node.values = malloc(1 * sizeof(Value*));
+        insert_node.values[0] = value_create_integer(i);
+
+        ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+        execute_result_free(insert_result);
+        value_free(insert_node.values[0]);
+        free(insert_node.values);
+    }
+
+    // DELETE FROM temp (no WHERE clause)
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "temp";
+    delete_node.where = NULL;
+
+    ExecuteResult* delete_result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_NOT_NULL(delete_result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, delete_result->status);
+    TEST_ASSERT_EQUAL(3, delete_result->rows_affected);
+
+    execute_result_free(delete_result);
+
+    // Verify all rows deleted
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "temp";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, select_result->status);
+    TEST_ASSERT_EQUAL(0, select_result->result_set->row_count);
+
+    execute_result_free(select_result);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -671,6 +998,17 @@ int main(void) {
     RUN_TEST(test_execute_select_specific_columns);
     RUN_TEST(test_execute_select_table_not_found);
     RUN_TEST(test_execute_select_invalid_column);
+
+    /* UPDATE Tests */
+    RUN_TEST(test_execute_update_simple);
+    RUN_TEST(test_execute_update_table_not_found);
+    RUN_TEST(test_execute_update_column_not_found);
+    RUN_TEST(test_execute_update_type_mismatch);
+
+    /* DELETE Tests */
+    RUN_TEST(test_execute_delete_simple);
+    RUN_TEST(test_execute_delete_table_not_found);
+    RUN_TEST(test_execute_delete_all_rows);
 
     return UNITY_END();
 }

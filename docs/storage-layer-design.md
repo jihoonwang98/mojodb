@@ -217,35 +217,45 @@ Status btree_update(BTree* btree, BTreeKey key, const u8* new_payload, u32 new_p
 ## 7. 구현 체크리스트
 
 ### 기본 구조 변경
-- [ ] row.h: MAX_TEXT_LENGTH 변경
-- [ ] btree.h: BTreeValue 구조체 정의
-- [ ] btree.h: LeafCell 구조 변경
-- [ ] btree.h: LEAF_CELL_SIZE 매크로 수정
-- [ ] btree.h: 함수 시그니처 변경
+- [x] common.h: MAX_TEXT_LENGTH 변경 (4096 → 4000)
+- [x] btree.h: BTreeValue 타입 제거
+- [x] btree.h: LeafCell 구조 변경 (가변 길이)
+- [x] btree.h: LEAF_CELL_SIZE 매크로 수정
+- [x] btree.h: 함수 시그니처 변경
 
 ### B-tree 함수 수정
-- [ ] btree_insert() 구현
-- [ ] btree_search() 구현
-- [ ] btree_update() 신규 구현
-- [ ] split_root_leaf() 수정
-- [ ] split_non_root_leaf() 수정
-- [ ] leaf_node_find_key() 수정 (필요시)
+- [x] btree_insert() 구현 (가변 길이 payload)
+- [x] btree_search() 구현 (payload 반환)
+- [x] btree_delete() 구현 (간단한 cell pointer shift)
+- [x] split_root_leaf() 수정 (TempCell 사용)
+- [x] split_non_root_leaf() 수정 (TempCell 사용)
+- [x] cursor_create() 개선 (empty leaf 건너뛰기)
+- [x] cursor_get_value() 수정 (payload 반환)
 
 ### Executor 통합
-- [ ] execute_insert() 수정
-- [ ] execute_select() 수정
-- [ ] execute_update() 구현
-- [ ] execute_delete() 검증
+- [x] execute_insert() 수정 (row serialize 및 저장)
+- [x] execute_insert() root_page 동기화 추가
+- [x] execute_select() 수정 (row deserialize 및 반환)
+- [ ] execute_update() 구현 (P2.17 예정)
+- [ ] execute_delete() 구현 (P2.18 예정)
 
 ### 테스트
-- [ ] test_btree.c 수정
-- [ ] test_executor.c 수정
-- [ ] 메모리 누수 검증
-- [ ] Edge case 테스트
+- [x] test_btree.c 수정
+- [x] test_executor.c 수정
+- [x] 메모리 누수 검증 (valgrind)
+- [x] Edge case 테스트
 
 ### 문서화
-- [ ] 구현 문서 작성 (docs/phase2/)
-- [ ] Git commit 및 tag
+- [x] 구현 문서 작성 (docs/phase2/P2.13-P2.16-Variable-Length-Storage.md)
+- [ ] Git commit 및 tag (진행 중)
+
+### 최신 구현 상태 (2026-01-17)
+- ✅ Variable-length cell storage 완전 구현
+- ✅ INSERT/SELECT 실제 데이터 저장/검색
+- ✅ btree_delete() 기본 구현 (rebalancing 없음)
+- ✅ Empty leaf 자동 건너뛰기
+- ✅ Root page 동기화
+- ⏳ UPDATE/DELETE executor는 P2.17-P2.18에서 구현 예정
 
 ## 8. 참고 자료
 

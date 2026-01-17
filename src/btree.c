@@ -8,6 +8,7 @@
 #include "btree.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 
 /* ============================================================
  * Temporary Cell Structure for Split Operations
@@ -72,7 +73,6 @@ static Status add_cell_to_page(Page* page, TempCell* cell) {
 
     // Check if cell is too large for a page
     u32 pointer_array_end = LEAF_NODE_HEADER_SIZE + (cell_count + 1) * sizeof(CellPointer);
-    u32 required_space = cell_size + sizeof(CellPointer);
 
     if (page->generic.header.cell_content_offset < cell_size + pointer_array_end) {
         return STATUS_FULL;  // Page full or cell too large
@@ -1375,19 +1375,31 @@ Status cursor_create(BTree* btree, Cursor** cursor_out) {
         cursor->at_end = true;
         cursor->current_page = INVALID_PAGE_NUM;
     } else {
-        /* Check if leaf has any cells */
-        Page page;
-        Status s = pager_read_page(btree->pager, leftmost, &page);
-        if (s != STATUS_SUCCESS) {
-            free(cursor);
-            return s;
+        /* Find first non-empty leaf (skip empty leaves due to deletions) */
+        page_num_t current = leftmost;
+        while (current != INVALID_PAGE_NUM) {
+            Page page;
+            Status s = pager_read_page(btree->pager, current, &page);
+            if (s != STATUS_SUCCESS) {
+                free(cursor);
+                return s;
+            }
+
+            if (page.generic.header.cell_count > 0) {
+                /* Found non-empty leaf */
+                cursor->current_page = current;
+                cursor->at_end = false;
+                break;
+            }
+
+            /* This leaf is empty, try next leaf */
+            current = page.table_leaf.next_leaf;
         }
 
-        cursor->current_page = leftmost;
-        if (page.generic.header.cell_count == 0) {
+        if (current == INVALID_PAGE_NUM) {
+            /* All leaves are empty */
             cursor->at_end = true;
-        } else {
-            cursor->at_end = false;
+            cursor->current_page = INVALID_PAGE_NUM;
         }
     }
 
@@ -1568,4 +1580,98 @@ Status cursor_close(Cursor* cursor) {
 
     free(cursor);
     return STATUS_SUCCESS;
+}
+
+/* ============================================================
+ * B-tree Deletion (P2.18)
+ * ============================================================ */
+
+/*
+ * Delete a key from the B-tree
+ *
+ * Simple implementation: finds the key in a leaf and removes it.
+ * Does NOT handle rebalancing/merging (can lead to underfull pages).
+ *
+ * @param btree  B-tree instance
+ * @param key    Key to delete
+ * @return       STATUS_SUCCESS, STATUS_NOT_FOUND, or error code
+ */
+Status btree_delete(BTree* btree, BTreeKey key) {
+    if (!btree || !btree->pager) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    // Start from root
+    u32 page_num = btree->root_page_num;
+    Page page;
+
+    while (true) {
+        Status page_status = pager_read_page(btree->pager, page_num, &page);
+        if (page_status != STATUS_SUCCESS) {
+            return page_status;
+        }
+
+        PageType page_type = page.generic.header.page_type;
+
+        if (page_type == PAGE_TYPE_TABLE_LEAF) {
+            // Search for key in leaf
+            u16 cell_count = page.generic.header.cell_count;
+            CellPointer* cell_pointers = (CellPointer*)(page.raw + LEAF_NODE_HEADER_SIZE);
+
+            for (u16 i = 0; i < cell_count; i++) {
+                u16 cell_offset = cell_pointers[i];
+                LeafCell* cell = (LeafCell*)(page.raw + cell_offset);
+
+                if (cell->key == key) {
+                    // Found the key - remove it by shifting cell pointers
+                    // Move all subsequent pointers left
+                    for (u16 j = i; j < cell_count - 1; j++) {
+                        cell_pointers[j] = cell_pointers[j + 1];
+                    }
+
+                    // Decrement cell count
+                    page.generic.header.cell_count--;
+
+                    // Note: We're not reclaiming the cell content space or
+                    // adjusting cell_content_offset. This creates fragmentation,
+                    // but keeps the implementation simple. A full implementation
+                    // would defragment or compact the page.
+
+                    // Write page back
+                    Status write_status = pager_write_page(btree->pager, page_num, &page);
+                    return write_status;
+                }
+
+                if (cell->key > key) {
+                    // Keys are sorted - if we've passed key, it doesn't exist
+                    return STATUS_NOT_FOUND;
+                }
+            }
+
+            // Key not found in this leaf
+            return STATUS_NOT_FOUND;
+
+        } else if (page_type == PAGE_TYPE_TABLE_INTERNAL) {
+            // Navigate to appropriate child
+            u16 cell_count = page.generic.header.cell_count;
+            CellPointer* cell_pointers = (CellPointer*)(page.raw + INTERNAL_NODE_HEADER_TOTAL);
+
+            u32 child_page_num = page.table_internal.internal_header.right_child;
+
+            for (u16 i = 0; i < cell_count; i++) {
+                u16 cell_offset = cell_pointers[i];
+                InternalCell* cell = (InternalCell*)(page.raw + cell_offset);
+
+                if (key < cell->key) {
+                    child_page_num = cell->left_child;
+                    break;
+                }
+            }
+
+            page_num = child_page_num;
+
+        } else {
+            return STATUS_ERROR;
+        }
+    }
 }
