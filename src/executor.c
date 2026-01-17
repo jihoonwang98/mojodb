@@ -495,13 +495,325 @@ ExecuteResult* execute_select(Executor* executor, SelectNode* node) {
 }
 
 ExecuteResult* execute_update(Executor* executor, UpdateNode* node) {
-    (void)executor;
-    (void)node;
-    return execute_result_create(STATUS_ERROR, "UPDATE not yet implemented", NULL, 0);
+    if (!executor || !node) {
+        return execute_result_create(STATUS_ERROR, "Invalid parameters", NULL, 0);
+    }
+
+    // Find table in catalog
+    TableEntry* entry = catalog_find_table(executor->catalog, node->table_name);
+    if (!entry) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg), "Table '%s' does not exist", node->table_name);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    TableSchema* schema = entry->schema;
+
+    // Find column to update
+    Column* update_col = schema_find_column(schema, node->column_name);
+    if (!update_col) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg),
+                 "Column '%s' does not exist in table '%s'",
+                 node->column_name, node->table_name);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    int update_col_index = schema_find_column_index(schema, node->column_name);
+
+    // Type check
+    if (node->new_value->type != update_col->type) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg),
+                 "Type mismatch for column '%s': expected %d, got %d",
+                 node->column_name, update_col->type, node->new_value->type);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    // Cannot update PRIMARY KEY
+    if (update_col_index == schema->primary_key_index) {
+        return execute_result_create(STATUS_ERROR,
+                                      "Cannot update PRIMARY KEY column", NULL, 0);
+    }
+
+    // Scan B-tree and collect keys to update
+    BTree btree;
+    btree.pager = executor->pager;
+    btree.root_page_num = entry->root_page;
+
+    // Collect keys to update (avoid modifying during iteration)
+    BTreeKey* keys_to_update = NULL;
+    size_t keys_capacity = 16;
+    size_t keys_count = 0;
+    keys_to_update = malloc(keys_capacity * sizeof(BTreeKey));
+    if (!keys_to_update) {
+        return execute_result_create(STATUS_ERROR, "Memory allocation failed", NULL, 0);
+    }
+
+    Cursor* cursor = NULL;
+    Status cursor_status = cursor_create(&btree, &cursor);
+    if (cursor_status == STATUS_SUCCESS) {
+        while (!cursor_at_end(cursor)) {
+            // Get payload from current cell
+            u8* payload = NULL;
+            u32 payload_size = 0;
+
+            Status value_status = cursor_get_value(cursor, &payload, &payload_size);
+            if (value_status == STATUS_SUCCESS) {
+                // Deserialize row
+                Row* row = row_deserialize(payload, schema);
+                free(payload);
+
+                if (row) {
+                    bool should_update = true;
+
+                    // Evaluate WHERE clause if present
+                    if (node->where) {
+                        int where_col_index = schema_find_column_index(schema, node->where->column_name);
+                        if (where_col_index < 0) {
+                            row_free(row);
+                            cursor_close(cursor);
+                            free(keys_to_update);
+                            char error_msg[256];
+                            snprintf(error_msg, sizeof(error_msg),
+                                     "Column '%s' in WHERE clause does not exist",
+                                     node->where->column_name);
+                            return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+                        }
+
+                        Value* row_value = &row->values[where_col_index];
+                        Value* where_value = node->where->value;
+
+                        // Simple equality check (TOKEN_EQUALS only for now)
+                        if (node->where->operator == TOKEN_EQUALS) {
+                            if (row_value->type != where_value->type) {
+                                should_update = false;
+                            } else if (row_value->type == TYPE_INTEGER) {
+                                should_update = (row_value->data.integer_value == where_value->data.integer_value);
+                            } else if (row_value->type == TYPE_TEXT) {
+                                should_update = (strcmp(row_value->data.text_value, where_value->data.text_value) == 0);
+                            }
+                        }
+                    }
+
+                    if (should_update) {
+                        // Add key to update list
+                        if (keys_count >= keys_capacity) {
+                            keys_capacity *= 2;
+                            BTreeKey* new_keys = realloc(keys_to_update, keys_capacity * sizeof(BTreeKey));
+                            if (!new_keys) {
+                                free(keys_to_update);
+                                row_free(row);
+                                cursor_close(cursor);
+                                return execute_result_create(STATUS_ERROR, "Memory allocation failed", NULL, 0);
+                            }
+                            keys_to_update = new_keys;
+                        }
+                        keys_to_update[keys_count++] = row->values[schema->primary_key_index].data.integer_value;
+                    }
+
+                    row_free(row);
+                }
+            }
+
+            cursor_advance(cursor);
+        }
+        cursor_close(cursor);
+    }
+
+    // Now update each collected key
+    size_t rows_updated = 0;
+    for (size_t i = 0; i < keys_count; i++) {
+        BTreeKey key = keys_to_update[i];
+
+        // Search for the row
+        u8* payload = NULL;
+        u32 payload_size = 0;
+        Status search_status = btree_search(&btree, key, &payload, &payload_size);
+        if (search_status != STATUS_SUCCESS) {
+            continue;  // Skip if not found
+        }
+
+        // Deserialize row
+        Row* row = row_deserialize(payload, schema);
+        free(payload);
+
+        if (!row) {
+            continue;
+        }
+
+        // Update the column value
+        if (row->values[update_col_index].type == TYPE_TEXT && row->values[update_col_index].data.text_value) {
+            free(row->values[update_col_index].data.text_value);
+        }
+
+        row->values[update_col_index].type = node->new_value->type;
+        if (node->new_value->type == TYPE_INTEGER) {
+            row->values[update_col_index].data.integer_value = node->new_value->data.integer_value;
+        } else if (node->new_value->type == TYPE_TEXT) {
+            row->values[update_col_index].data.text_value = node->new_value->data.text_value ?
+                                                             strdup(node->new_value->data.text_value) : NULL;
+        }
+
+        // Serialize updated row
+        u8* buffer = malloc(schema->row_size);
+        if (!buffer) {
+            row_free(row);
+            continue;
+        }
+
+        Status serialize_status = row_serialize(row, schema, buffer);
+        if (serialize_status != STATUS_SUCCESS) {
+            free(buffer);
+            row_free(row);
+            continue;
+        }
+
+        // Delete old entry and insert new one
+        Status delete_status = btree_delete(&btree, key);
+        if (delete_status == STATUS_SUCCESS) {
+            Status insert_status = btree_insert(&btree, key, buffer, schema->row_size);
+            if (insert_status == STATUS_SUCCESS) {
+                rows_updated++;
+            }
+        }
+
+        // Update root page in case of split
+        entry->root_page = btree.root_page_num;
+
+        free(buffer);
+        row_free(row);
+    }
+
+    free(keys_to_update);
+
+    // Flush buffer pool to ensure changes are written
+    buffer_pool_flush(executor->pager->buffer_pool);
+
+    char success_msg[256];
+    snprintf(success_msg, sizeof(success_msg),
+             "%zu row(s) updated in table '%s'", rows_updated, node->table_name);
+    return execute_result_create(STATUS_SUCCESS, success_msg, NULL, rows_updated);
 }
 
 ExecuteResult* execute_delete(Executor* executor, DeleteNode* node) {
-    (void)executor;
-    (void)node;
-    return execute_result_create(STATUS_ERROR, "DELETE not yet implemented", NULL, 0);
+    if (!executor || !node) {
+        return execute_result_create(STATUS_ERROR, "Invalid parameters", NULL, 0);
+    }
+
+    // Find table in catalog
+    TableEntry* entry = catalog_find_table(executor->catalog, node->table_name);
+    if (!entry) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg), "Table '%s' does not exist", node->table_name);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    TableSchema* schema = entry->schema;
+
+    // Scan B-tree and collect keys to delete
+    BTree btree;
+    btree.pager = executor->pager;
+    btree.root_page_num = entry->root_page;
+
+    // Collect keys to delete (avoid modifying during iteration)
+    BTreeKey* keys_to_delete = NULL;
+    size_t keys_capacity = 16;
+    size_t keys_count = 0;
+    keys_to_delete = malloc(keys_capacity * sizeof(BTreeKey));
+    if (!keys_to_delete) {
+        return execute_result_create(STATUS_ERROR, "Memory allocation failed", NULL, 0);
+    }
+
+    Cursor* cursor = NULL;
+    Status cursor_status = cursor_create(&btree, &cursor);
+    if (cursor_status == STATUS_SUCCESS) {
+        while (!cursor_at_end(cursor)) {
+            // Get payload from current cell
+            u8* payload = NULL;
+            u32 payload_size = 0;
+
+            Status value_status = cursor_get_value(cursor, &payload, &payload_size);
+            if (value_status == STATUS_SUCCESS) {
+                // Deserialize row
+                Row* row = row_deserialize(payload, schema);
+                free(payload);
+
+                if (row) {
+                    bool should_delete = true;
+
+                    // Evaluate WHERE clause if present
+                    if (node->where) {
+                        int where_col_index = schema_find_column_index(schema, node->where->column_name);
+                        if (where_col_index < 0) {
+                            row_free(row);
+                            cursor_close(cursor);
+                            free(keys_to_delete);
+                            char error_msg[256];
+                            snprintf(error_msg, sizeof(error_msg),
+                                     "Column '%s' in WHERE clause does not exist",
+                                     node->where->column_name);
+                            return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+                        }
+
+                        Value* row_value = &row->values[where_col_index];
+                        Value* where_value = node->where->value;
+
+                        // Simple equality check (TOKEN_EQUALS only for now)
+                        if (node->where->operator == TOKEN_EQUALS) {
+                            if (row_value->type != where_value->type) {
+                                should_delete = false;
+                            } else if (row_value->type == TYPE_INTEGER) {
+                                should_delete = (row_value->data.integer_value == where_value->data.integer_value);
+                            } else if (row_value->type == TYPE_TEXT) {
+                                should_delete = (strcmp(row_value->data.text_value, where_value->data.text_value) == 0);
+                            }
+                        }
+                    }
+
+                    if (should_delete) {
+                        // Add key to delete list
+                        if (keys_count >= keys_capacity) {
+                            keys_capacity *= 2;
+                            BTreeKey* new_keys = realloc(keys_to_delete, keys_capacity * sizeof(BTreeKey));
+                            if (!new_keys) {
+                                free(keys_to_delete);
+                                row_free(row);
+                                cursor_close(cursor);
+                                return execute_result_create(STATUS_ERROR, "Memory allocation failed", NULL, 0);
+                            }
+                            keys_to_delete = new_keys;
+                        }
+                        keys_to_delete[keys_count++] = row->values[schema->primary_key_index].data.integer_value;
+                    }
+
+                    row_free(row);
+                }
+            }
+
+            cursor_advance(cursor);
+        }
+        cursor_close(cursor);
+    }
+
+    // Now delete each collected key
+    size_t rows_deleted = 0;
+    for (size_t i = 0; i < keys_count; i++) {
+        BTreeKey key = keys_to_delete[i];
+
+        Status delete_status = btree_delete(&btree, key);
+        if (delete_status == STATUS_SUCCESS) {
+            rows_deleted++;
+        }
+    }
+
+    free(keys_to_delete);
+
+    // Flush buffer pool to ensure changes are written
+    buffer_pool_flush(executor->pager->buffer_pool);
+
+    char success_msg[256];
+    snprintf(success_msg, sizeof(success_msg),
+             "%zu row(s) deleted from table '%s'", rows_deleted, node->table_name);
+    return execute_result_create(STATUS_SUCCESS, success_msg, NULL, rows_deleted);
 }
