@@ -119,4 +119,24 @@ void repl_display_welcome(void);
  */
 void repl_display_prompt(bool multi_line);
 
+/* ============================================================
+ * Meta Command Functions
+ * ============================================================ */
+
+/**
+ * Execute a meta command and write output to file pointer.
+ *
+ * Meta commands start with '.' and don't require semicolons:
+ * - .exit / .quit: Exit the REPL
+ * - .tables: List all tables in database
+ * - .schema [table]: Show table schema (all or specific)
+ * - .help: Show available meta commands
+ *
+ * @param repl REPL instance
+ * @param input Meta command string (with or without leading '.')
+ * @param fp File pointer for output (typically stdout or tmpfile)
+ * @return STATUS_SUCCESS or STATUS_ERROR
+ */
+Status execute_meta_command_fp(REPL* repl, const char* input, FILE* fp);
+
 #endif /* MOJODB_REPL_H */

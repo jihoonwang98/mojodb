@@ -41,9 +41,13 @@ static bool is_meta_command(const char* input) {
 }
 
 /**
- * Execute a meta command.
+ * Execute a meta command and write output to file pointer.
  */
-static Status execute_meta_command(REPL* repl, const char* input) {
+Status execute_meta_command_fp(REPL* repl, const char* input, FILE* fp) {
+    if (!repl || !input || !fp) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
     // Skip leading whitespace and '.'
     while (*input && (isspace((unsigned char)*input) || *input == '.')) {
         input++;
@@ -51,19 +55,19 @@ static Status execute_meta_command(REPL* repl, const char* input) {
 
     // .exit - exit REPL
     if (strcmp(input, "exit") == 0 || strcmp(input, "quit") == 0) {
-        printf("Goodbye!\n");
+        fprintf(fp, "Goodbye!\n");
         repl->running = false;
         return STATUS_SUCCESS;
     }
 
     // .tables - list all tables
     else if (strcmp(input, "tables") == 0) {
-        printf("Tables in database:\n");
+        fprintf(fp, "Tables in database:\n");
         for (size_t i = 0; i < repl->catalog->table_count; i++) {
-            printf("  %s\n", repl->catalog->tables[i].schema->table_name);
+            fprintf(fp, "  %s\n", repl->catalog->tables[i].schema->table_name);
         }
         if (repl->catalog->table_count == 0) {
-            printf("  (no tables)\n");
+            fprintf(fp, "  (no tables)\n");
         }
         return STATUS_SUCCESS;
     }
@@ -80,68 +84,75 @@ static Status execute_meta_command(REPL* repl, const char* input) {
             // Show all schemas
             for (size_t i = 0; i < repl->catalog->table_count; i++) {
                 TableSchema* schema = repl->catalog->tables[i].schema;
-                printf("CREATE TABLE %s (\n", schema->table_name);
+                fprintf(fp, "CREATE TABLE %s (\n", schema->table_name);
                 for (size_t j = 0; j < schema->column_count; j++) {
-                    printf("  %s %s",
+                    fprintf(fp, "  %s %s",
                            schema->columns[j].name,
                            schema->columns[j].type == TYPE_INTEGER ? "INTEGER" : "TEXT");
                     if (schema->columns[j].is_primary_key) {
-                        printf(" PRIMARY KEY");
+                        fprintf(fp, " PRIMARY KEY");
                     }
                     if (j < schema->column_count - 1) {
-                        printf(",");
+                        fprintf(fp, ",");
                     }
-                    printf("\n");
+                    fprintf(fp, "\n");
                 }
-                printf(");\n\n");
+                fprintf(fp, ");\n\n");
             }
             if (repl->catalog->table_count == 0) {
-                printf("(no tables)\n");
+                fprintf(fp, "(no tables)\n");
             }
         } else {
             // Show specific table schema
             TableEntry* entry = catalog_find_table(repl->catalog, table_name);
             if (!entry) {
-                printf("Error: Table '%s' not found\n", table_name);
+                fprintf(fp, "Error: Table '%s' not found\n", table_name);
                 return STATUS_ERROR;
             }
 
             TableSchema* schema = entry->schema;
-            printf("CREATE TABLE %s (\n", schema->table_name);
+            fprintf(fp, "CREATE TABLE %s (\n", schema->table_name);
             for (size_t j = 0; j < schema->column_count; j++) {
-                printf("  %s %s",
+                fprintf(fp, "  %s %s",
                        schema->columns[j].name,
                        schema->columns[j].type == TYPE_INTEGER ? "INTEGER" : "TEXT");
                 if (schema->columns[j].is_primary_key) {
-                    printf(" PRIMARY KEY");
+                    fprintf(fp, " PRIMARY KEY");
                 }
                 if (j < schema->column_count - 1) {
-                    printf(",");
+                    fprintf(fp, ",");
                 }
-                printf("\n");
+                fprintf(fp, "\n");
             }
-            printf(");\n");
+            fprintf(fp, ");\n");
         }
         return STATUS_SUCCESS;
     }
 
     // .help - show help
     else if (strcmp(input, "help") == 0) {
-        printf("Meta commands:\n");
-        printf("  .exit (or .quit)     Exit the REPL\n");
-        printf("  .tables              List all tables\n");
-        printf("  .schema [table]      Show table schema (all or specific)\n");
-        printf("  .help                Show this help message\n");
-        printf("\nSQL statements must end with semicolon (;)\n");
+        fprintf(fp, "Meta commands:\n");
+        fprintf(fp, "  .exit (or .quit)     Exit the REPL\n");
+        fprintf(fp, "  .tables              List all tables\n");
+        fprintf(fp, "  .schema [table]      Show table schema (all or specific)\n");
+        fprintf(fp, "  .help                Show this help message\n");
+        fprintf(fp, "\nSQL statements must end with semicolon (;)\n");
         return STATUS_SUCCESS;
     }
 
     // Unknown meta command
     else {
-        printf("Unknown meta command: .%s\n", input);
-        printf("Type .help for available commands\n");
+        fprintf(fp, "Unknown meta command: .%s\n", input);
+        fprintf(fp, "Type .help for available commands\n");
         return STATUS_ERROR;
     }
+}
+
+/**
+ * Execute a meta command (wrapper for stdout output).
+ */
+static Status execute_meta_command(REPL* repl, const char* input) {
+    return execute_meta_command_fp(repl, input, stdout);
 }
 
 /* ============================================================

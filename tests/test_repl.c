@@ -297,25 +297,341 @@ void test_format_result_singular_row_count(void) {
 }
 
 /* ============================================================
+ * Meta Commands Test Cases
+ * ============================================================ */
+
+/**
+ * Test: .tables command with empty database
+ * Should show "(no tables)" message
+ */
+void test_meta_command_tables_empty(void) {
+    // Create empty REPL
+    REPL* repl = NULL;
+    Status status = repl_init("test_meta_empty.db", &repl);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+    TEST_ASSERT_NOT_NULL(repl);
+
+    // Execute .tables command
+    FILE* fp = tmpfile();
+    TEST_ASSERT_NOT_NULL(fp);
+
+    status = execute_meta_command_fp(repl, ".tables", fp);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Verify output
+    char* output = read_file_contents(fp);
+    TEST_ASSERT_NOT_NULL(output);
+    TEST_ASSERT_NOT_NULL(strstr(output, "Tables in database"));
+    TEST_ASSERT_NOT_NULL(strstr(output, "(no tables)"));
+
+    // Cleanup
+    free(output);
+    fclose(fp);
+    repl_free(repl);
+    remove("test_meta_empty.db");
+}
+
+/**
+ * Test: .tables command with tables present
+ * Should list all table names
+ */
+void test_meta_command_tables_with_data(void) {
+    // Create REPL and add a table
+    REPL* repl = NULL;
+    Status status = repl_init("test_meta_tables.db", &repl);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Create a test table
+    status = repl_execute(repl, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);");
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Execute .tables command
+    FILE* fp = tmpfile();
+    TEST_ASSERT_NOT_NULL(fp);
+
+    status = execute_meta_command_fp(repl, ".tables", fp);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Verify output
+    char* output = read_file_contents(fp);
+    TEST_ASSERT_NOT_NULL(output);
+    TEST_ASSERT_NOT_NULL(strstr(output, "Tables in database"));
+    TEST_ASSERT_NOT_NULL(strstr(output, "users"));
+
+    // Cleanup
+    free(output);
+    fclose(fp);
+    repl_free(repl);
+    remove("test_meta_tables.db");
+}
+
+/**
+ * Test: .schema command with empty database
+ * Should show "(no tables)" message
+ */
+void test_meta_command_schema_empty(void) {
+    REPL* repl = NULL;
+    Status status = repl_init("test_schema_empty.db", &repl);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Execute .schema command
+    FILE* fp = tmpfile();
+    TEST_ASSERT_NOT_NULL(fp);
+
+    status = execute_meta_command_fp(repl, ".schema", fp);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Verify output
+    char* output = read_file_contents(fp);
+    TEST_ASSERT_NOT_NULL(output);
+    TEST_ASSERT_NOT_NULL(strstr(output, "(no tables)"));
+
+    // Cleanup
+    free(output);
+    fclose(fp);
+    repl_free(repl);
+    remove("test_schema_empty.db");
+}
+
+/**
+ * Test: .schema command shows all table schemas
+ * Should display CREATE TABLE statements for all tables
+ */
+void test_meta_command_schema_all(void) {
+    REPL* repl = NULL;
+    Status status = repl_init("test_schema_all.db", &repl);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Create test table
+    status = repl_execute(repl, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);");
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Execute .schema command
+    FILE* fp = tmpfile();
+    TEST_ASSERT_NOT_NULL(fp);
+
+    status = execute_meta_command_fp(repl, ".schema", fp);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Verify output
+    char* output = read_file_contents(fp);
+    TEST_ASSERT_NOT_NULL(output);
+    TEST_ASSERT_NOT_NULL(strstr(output, "CREATE TABLE users"));
+    TEST_ASSERT_NOT_NULL(strstr(output, "id INTEGER PRIMARY KEY"));
+    TEST_ASSERT_NOT_NULL(strstr(output, "name TEXT"));
+
+    // Cleanup
+    free(output);
+    fclose(fp);
+    repl_free(repl);
+    remove("test_schema_all.db");
+}
+
+/**
+ * Test: .schema [table] command for specific table
+ * Should show schema for the specified table
+ */
+void test_meta_command_schema_specific(void) {
+    REPL* repl = NULL;
+    Status status = repl_init("test_schema_specific.db", &repl);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Create test tables
+    status = repl_execute(repl, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);");
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+    status = repl_execute(repl, "CREATE TABLE products (id INTEGER PRIMARY KEY);");
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Execute .schema users command
+    FILE* fp = tmpfile();
+    TEST_ASSERT_NOT_NULL(fp);
+
+    status = execute_meta_command_fp(repl, ".schema users", fp);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Verify output
+    char* output = read_file_contents(fp);
+    TEST_ASSERT_NOT_NULL(output);
+    TEST_ASSERT_NOT_NULL(strstr(output, "CREATE TABLE users"));
+    TEST_ASSERT_NULL(strstr(output, "products")); // Should NOT show products
+
+    // Cleanup
+    free(output);
+    fclose(fp);
+    repl_free(repl);
+    remove("test_schema_specific.db");
+}
+
+/**
+ * Test: .schema [table] for non-existent table
+ * Should show error message
+ */
+void test_meta_command_schema_not_found(void) {
+    REPL* repl = NULL;
+    Status status = repl_init("test_schema_notfound.db", &repl);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Execute .schema for non-existent table
+    FILE* fp = tmpfile();
+    TEST_ASSERT_NOT_NULL(fp);
+
+    status = execute_meta_command_fp(repl, ".schema nonexistent", fp);
+    TEST_ASSERT_EQUAL(STATUS_ERROR, status);
+
+    // Verify error message
+    char* output = read_file_contents(fp);
+    TEST_ASSERT_NOT_NULL(output);
+    TEST_ASSERT_NOT_NULL(strstr(output, "Error"));
+    TEST_ASSERT_NOT_NULL(strstr(output, "not found"));
+
+    // Cleanup
+    free(output);
+    fclose(fp);
+    repl_free(repl);
+    remove("test_schema_notfound.db");
+}
+
+/**
+ * Test: .exit command
+ * Should set running flag to false
+ */
+void test_meta_command_exit(void) {
+    REPL* repl = NULL;
+    Status status = repl_init("test_exit.db", &repl);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+    TEST_ASSERT_TRUE(repl->running);
+
+    // Execute .exit command
+    FILE* fp = tmpfile();
+    TEST_ASSERT_NOT_NULL(fp);
+
+    status = execute_meta_command_fp(repl, ".exit", fp);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+    TEST_ASSERT_FALSE(repl->running); // Should be false after exit
+
+    // Verify output
+    char* output = read_file_contents(fp);
+    TEST_ASSERT_NOT_NULL(output);
+    TEST_ASSERT_NOT_NULL(strstr(output, "Goodbye"));
+
+    // Cleanup
+    free(output);
+    fclose(fp);
+    repl_free(repl);
+    remove("test_exit.db");
+}
+
+/**
+ * Test: .quit command (alias for .exit)
+ * Should also set running flag to false
+ */
+void test_meta_command_quit(void) {
+    REPL* repl = NULL;
+    Status status = repl_init("test_quit.db", &repl);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+    TEST_ASSERT_TRUE(repl->running);
+
+    // Execute .quit command
+    FILE* fp = tmpfile();
+    TEST_ASSERT_NOT_NULL(fp);
+
+    status = execute_meta_command_fp(repl, ".quit", fp);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+    TEST_ASSERT_FALSE(repl->running);
+
+    // Cleanup
+    fclose(fp);
+    repl_free(repl);
+    remove("test_quit.db");
+}
+
+/**
+ * Test: .help command
+ * Should display available meta commands
+ */
+void test_meta_command_help(void) {
+    REPL* repl = NULL;
+    Status status = repl_init("test_help.db", &repl);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Execute .help command
+    FILE* fp = tmpfile();
+    TEST_ASSERT_NOT_NULL(fp);
+
+    status = execute_meta_command_fp(repl, ".help", fp);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Verify output contains all commands
+    char* output = read_file_contents(fp);
+    TEST_ASSERT_NOT_NULL(output);
+    TEST_ASSERT_NOT_NULL(strstr(output, ".exit"));
+    TEST_ASSERT_NOT_NULL(strstr(output, ".quit"));
+    TEST_ASSERT_NOT_NULL(strstr(output, ".tables"));
+    TEST_ASSERT_NOT_NULL(strstr(output, ".schema"));
+    TEST_ASSERT_NOT_NULL(strstr(output, ".help"));
+
+    // Cleanup
+    free(output);
+    fclose(fp);
+    repl_free(repl);
+    remove("test_help.db");
+}
+
+/**
+ * Test: Unknown meta command
+ * Should show error message with suggestion
+ */
+void test_meta_command_unknown(void) {
+    REPL* repl = NULL;
+    Status status = repl_init("test_unknown.db", &repl);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Execute unknown meta command
+    FILE* fp = tmpfile();
+    TEST_ASSERT_NOT_NULL(fp);
+
+    status = execute_meta_command_fp(repl, ".foobar", fp);
+    TEST_ASSERT_EQUAL(STATUS_ERROR, status);
+
+    // Verify error message
+    char* output = read_file_contents(fp);
+    TEST_ASSERT_NOT_NULL(output);
+    TEST_ASSERT_NOT_NULL(strstr(output, "Unknown meta command"));
+    TEST_ASSERT_NOT_NULL(strstr(output, ".help"));
+
+    // Cleanup
+    free(output);
+    fclose(fp);
+    repl_free(repl);
+    remove("test_unknown.db");
+}
+
+/* ============================================================
  * Test Runner
  * ============================================================ */
 
 int main(void) {
     UNITY_BEGIN();
 
-    // Basic formatting tests
+    // Result formatting tests
     RUN_TEST(test_format_result_basic_table);
     RUN_TEST(test_format_result_empty_table);
-
-    // Column width tests
     RUN_TEST(test_format_result_column_width_calculation);
-
-    // Data type tests
     RUN_TEST(test_format_result_large_integers);
     RUN_TEST(test_format_result_null_values);
-
-    // Edge case tests
     RUN_TEST(test_format_result_singular_row_count);
+
+    // Meta commands tests
+    RUN_TEST(test_meta_command_tables_empty);
+    RUN_TEST(test_meta_command_tables_with_data);
+    RUN_TEST(test_meta_command_schema_empty);
+    RUN_TEST(test_meta_command_schema_all);
+    RUN_TEST(test_meta_command_schema_specific);
+    RUN_TEST(test_meta_command_schema_not_found);
+    RUN_TEST(test_meta_command_exit);
+    RUN_TEST(test_meta_command_quit);
+    RUN_TEST(test_meta_command_help);
+    RUN_TEST(test_meta_command_unknown);
 
     return UNITY_END();
 }
