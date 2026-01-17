@@ -30,7 +30,7 @@ size_t data_type_size(DataType type) {
         case TYPE_INTEGER:
             return 8;  // i64 = 8 bytes
         case TYPE_TEXT:
-            return 4 + MAX_TEXT_SIZE;  // 4-byte length prefix + 4KB data
+            return 4 + MAX_TEXT_LENGTH;  // 4-byte length prefix + text data
         default:
             return 0;
     }

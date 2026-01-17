@@ -18,11 +18,18 @@
 
 typedef enum {
     TYPE_INTEGER,  /* Signed 64-bit integer */
-    TYPE_TEXT      /* Variable-length UTF-8 string (max 4KB) */
+    TYPE_TEXT      /* Variable-length UTF-8 string (max 4000 bytes) */
 } DataType;
 
-/* Maximum length for TEXT values (4KB) */
-#define MAX_TEXT_LENGTH 4096
+/* Maximum length for TEXT values
+ * Reduced from 4096 to 4000 to ensure a cell fits in one page.
+ * Cell size calculation:
+ * - Cell header: 12 bytes (8-byte key + 4-byte payload_size)
+ * - Payload (worst case: 1 INTEGER + 1 TEXT): 8 + (4 + 4000) = 4012 bytes
+ * - Total cell: 12 + 4012 = 4024 bytes
+ * - With cell pointer (2 bytes): 4026 bytes < 4078 bytes (page usable space)
+ */
+#define MAX_TEXT_LENGTH 4000
 
 /* ============================================================
  * Status Codes

@@ -60,53 +60,7 @@ static u32 read_u32_le(const u8* buffer) {
     return value;
 }
 
-/* ============================================================
- * Value Management Functions
- * ============================================================ */
-
-Value* value_create_integer(i64 integer_value) {
-    Value* value = malloc(sizeof(Value));
-    if (!value) {
-        return NULL;
-    }
-
-    value->type = TYPE_INTEGER;
-    value->data.integer_value = integer_value;
-
-    return value;
-}
-
-Value* value_create_text(const char* text_value) {
-    if (!text_value) {
-        return NULL;
-    }
-
-    Value* value = malloc(sizeof(Value));
-    if (!value) {
-        return NULL;
-    }
-
-    value->type = TYPE_TEXT;
-    value->data.text_value = strdup(text_value);
-    if (!value->data.text_value) {
-        free(value);
-        return NULL;
-    }
-
-    return value;
-}
-
-void value_free(Value* value) {
-    if (!value) {
-        return;
-    }
-
-    if (value->type == TYPE_TEXT && value->data.text_value) {
-        free(value->data.text_value);
-    }
-
-    free(value);
-}
+/* Value management functions are implemented in ast.c */
 
 /* ============================================================
  * Row Management Functions

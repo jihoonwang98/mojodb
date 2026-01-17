@@ -37,29 +37,43 @@
  * Key and Value Types
  * ============================================================ */
 
-typedef i64 BTreeKey;        /* 8-byte signed integer key */
-typedef i64 BTreeValue;      /* 8-byte signed integer value */
+typedef i64 BTreeKey;        /* 8-byte signed integer key (PRIMARY KEY) */
 
-#define BTREE_KEY_SIZE   sizeof(BTreeKey)      /* 8 bytes */
-#define BTREE_VALUE_SIZE sizeof(BTreeValue)    /* 8 bytes */
+/* BTreeValue is now variable-length payload (serialized row data)
+ * The value is stored inline in the cell, not as a separate allocation.
+ * When retrieving a value, the caller receives:
+ *   - Pointer to payload data (must be freed by caller)
+ *   - Size of payload in bytes
+ */
+
+#define BTREE_KEY_SIZE sizeof(BTreeKey)  /* 8 bytes */
 
 /* ============================================================
  * Cell Structures
  * ============================================================ */
 
 /*
- * Leaf Cell (16 bytes)
- * Stores a key-value pair
+ * Leaf Cell (variable-length)
+ * Stores a key and variable-length payload (serialized row data)
  *
  * Layout:
- * [key: 8 bytes][value: 8 bytes]
+ * [key: 8 bytes][payload_size: 4 bytes][payload: variable bytes]
+ *
+ * NOTE: This is a flexible array member struct. The actual size depends
+ * on payload_size. When allocating, use:
+ *   size_t cell_size = LEAF_CELL_HEADER_SIZE + payload_size;
  */
 typedef struct __attribute__((packed)) {
-    BTreeKey   key;      /* 8 bytes */
-    BTreeValue value;    /* 8 bytes */
+    BTreeKey key;           /* 8 bytes - PRIMARY KEY */
+    u32 payload_size;       /* 4 bytes - size of payload in bytes */
+    u8 payload[];           /* variable - serialized row data */
 } LeafCell;
 
-#define LEAF_CELL_SIZE sizeof(LeafCell)  /* 16 bytes */
+/* Cell header size (without payload) */
+#define LEAF_CELL_HEADER_SIZE (sizeof(BTreeKey) + sizeof(u32))  /* 12 bytes */
+
+/* Calculate total cell size given payload size */
+#define LEAF_CELL_SIZE(payload_size) (LEAF_CELL_HEADER_SIZE + (payload_size))
 
 /*
  * Internal Cell (12 bytes)
@@ -83,16 +97,26 @@ typedef struct __attribute__((packed)) {
  * ============================================================ */
 
 /*
- * Leaf Node Capacity
+ * Leaf Node Capacity (variable-length cells)
  *
  * Available space: LEAF_NODE_USABLE_SIZE = 4078 bytes (P1.16: -4 for next_leaf)
- * Each cell: LEAF_CELL_SIZE = 16 bytes
- * Each cell pointer: CELL_POINTER_SIZE = 2 bytes
- * Max cells: 4078 / (16 + 2) = 226 cells
+ * Cell size: LEAF_CELL_HEADER_SIZE (12 bytes) + payload_size (variable)
+ * Cell pointer: CELL_POINTER_SIZE = 2 bytes
  *
- * Formula: N cells need N*16 bytes (data) + N*2 bytes (pointers) = N*18 bytes
+ * Max cells calculation (worst case - minimum payload):
+ * - Minimum payload: 1 INTEGER column = 8 bytes
+ * - Minimum cell: 12 + 8 = 20 bytes
+ * - Max cells: 4078 / (20 + 2) = 185 cells
+ *
+ * NOTE: Actual max cells per page varies based on row sizes.
+ * This constant represents the worst-case maximum when all rows
+ * are at their smallest size.
+ *
+ * Constraint: A single cell + pointer must fit in one page:
+ * - LEAF_CELL_HEADER_SIZE + payload_size + CELL_POINTER_SIZE <= LEAF_NODE_USABLE_SIZE
+ * - payload_size <= 4078 - 12 - 2 = 4064 bytes
  */
-#define LEAF_NODE_MAX_CELLS   (LEAF_NODE_USABLE_SIZE / (LEAF_CELL_SIZE + CELL_POINTER_SIZE))  /* 226 */
+#define LEAF_NODE_MAX_CELLS   185  /* Worst case: minimum payload size */
 
 /*
  * Internal Node Capacity
@@ -218,27 +242,30 @@ Status btree_close(BTree* btree);
 /*
  * Search for a key in the B-tree
  *
- * Traverses the tree to find a key and returns its value.
+ * Traverses the tree to find a key and returns its payload (serialized row data).
+ * The payload is allocated and must be freed by the caller.
  *
- * @param btree      B-tree instance
- * @param key        Key to search for
- * @param value_out  Output pointer for value (if found)
- * @return           STATUS_SUCCESS if found, STATUS_NOT_FOUND if not found
+ * @param btree        B-tree instance
+ * @param key          Key to search for
+ * @param payload_out  Output pointer for payload data (caller must free)
+ * @param size_out     Output pointer for payload size in bytes
+ * @return             STATUS_SUCCESS if found, STATUS_NOT_FOUND if not found
  */
-Status btree_search(BTree* btree, BTreeKey key, BTreeValue* value_out);
+Status btree_search(BTree* btree, BTreeKey key, u8** payload_out, u32* size_out);
 
 /*
- * Insert a key-value pair into the B-tree
+ * Insert a key-payload pair into the B-tree
  *
- * Inserts a new key-value pair. If the key already exists, updates the value.
- * Handles node splits as necessary to maintain B-tree properties.
+ * Inserts a new key with serialized row data. If the key already exists,
+ * updates the payload. Handles node splits as necessary to maintain B-tree properties.
  *
- * @param btree  B-tree instance
- * @param key    Key to insert
- * @param value  Value to associate with key
- * @return       STATUS_SUCCESS or error code
+ * @param btree         B-tree instance
+ * @param key           Key to insert (PRIMARY KEY)
+ * @param payload       Serialized row data to store (copied into cell)
+ * @param payload_size  Size of payload in bytes
+ * @return              STATUS_SUCCESS or error code
  */
-Status btree_insert(BTree* btree, BTreeKey key, BTreeValue value);
+Status btree_insert(BTree* btree, BTreeKey key, const u8* payload, u32 payload_size);
 
 /*
  * Delete a key from the B-tree
@@ -291,15 +318,17 @@ Status cursor_advance(Cursor* cursor);
 Status cursor_get_key(Cursor* cursor, BTreeKey* key_out);
 
 /*
- * Get the value at the current cursor position
+ * Get the payload at the current cursor position
  *
- * Returns the value the cursor is currently pointing to.
+ * Returns the serialized row data the cursor is currently pointing to.
+ * The payload is allocated and must be freed by the caller.
  *
- * @param cursor     Cursor instance
- * @param value_out  Output pointer for value
- * @return           STATUS_SUCCESS or STATUS_NOT_FOUND if at end
+ * @param cursor       Cursor instance
+ * @param payload_out  Output pointer for payload data (caller must free)
+ * @param size_out     Output pointer for payload size in bytes
+ * @return             STATUS_SUCCESS or STATUS_NOT_FOUND if at end
  */
-Status cursor_get_value(Cursor* cursor, BTreeValue* value_out);
+Status cursor_get_value(Cursor* cursor, u8** payload_out, u32* size_out);
 
 /*
  * Check if cursor is at end
@@ -327,9 +356,10 @@ Status cursor_close(Cursor* cursor);
 
 /*
  * Ensure cell structures fit within page boundaries
+ * NOTE: LeafCell is now variable-length, so we validate the header size only
  */
-_Static_assert(LEAF_CELL_SIZE == 16,
-    "LeafCell must be 16 bytes");
+_Static_assert(LEAF_CELL_HEADER_SIZE == 12,
+    "LeafCell header must be 12 bytes (8-byte key + 4-byte size)");
 
 _Static_assert(INTERNAL_CELL_SIZE == 12,
     "InternalCell must be 12 bytes");
@@ -346,9 +376,10 @@ _Static_assert(INTERNAL_NODE_MAX_CELLS >= 1,
 /*
  * Ensure reasonable capacity
  * (With 4KB pages, we should be able to store many cells)
+ * NOTE: With variable-length cells, LEAF_NODE_MAX_CELLS is now 185 (worst case)
  */
-_Static_assert(LEAF_NODE_MAX_CELLS >= 200,
-    "Leaf node should hold at least 200 cells for efficiency");
+_Static_assert(LEAF_NODE_MAX_CELLS >= 100,
+    "Leaf node should hold at least 100 cells for efficiency");
 
 _Static_assert(INTERNAL_NODE_MAX_CELLS >= 200,
     "Internal node should hold at least 200 cells for efficiency");

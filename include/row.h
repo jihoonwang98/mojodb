@@ -3,26 +3,10 @@
 
 #include "common.h"
 #include "schema.h"
+#include "ast.h"  // For Value struct
 #include <stddef.h>
 
-/* ============================================================
- * Value Structure
- * ============================================================ */
-
-/**
- * Value union for holding column data.
- *
- * A Value can hold either:
- * - integer_value: 64-bit signed integer (for TYPE_INTEGER)
- * - text_value: Pointer to UTF-8 string (for TYPE_TEXT, owned)
- */
-typedef struct {
-    DataType type;
-    union {
-        i64 integer_value;
-        char* text_value;  // Owned pointer, must free
-    } data;
-} Value;
+/* Value struct is defined in ast.h */
 
 /* ============================================================
  * Row Structure
@@ -40,36 +24,7 @@ typedef struct {
     size_t value_count;  // Number of values
 } Row;
 
-/* ============================================================
- * Value Management Functions
- * ============================================================ */
-
-/**
- * Create a Value with an integer.
- *
- * @param integer_value Integer value to store
- * @return New Value pointer, or NULL on error
- */
-Value* value_create_integer(i64 integer_value);
-
-/**
- * Create a Value with text.
- *
- * The text is copied (using strdup).
- *
- * @param text_value Text string to store (will be copied)
- * @return New Value pointer, or NULL on error
- */
-Value* value_create_text(const char* text_value);
-
-/**
- * Free a Value and its resources.
- *
- * If the value is TYPE_TEXT, frees the text string.
- *
- * @param value Value to free (can be NULL)
- */
-void value_free(Value* value);
+/* Value management functions (value_create_*, value_free) are declared in ast.h */
 
 /* ============================================================
  * Row Management Functions
