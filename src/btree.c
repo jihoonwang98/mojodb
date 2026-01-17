@@ -9,6 +9,100 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* ============================================================
+ * Temporary Cell Structure for Split Operations
+ * ============================================================ */
+
+/*
+ * Temporary cell structure used during split operations.
+ * Since cells are variable-length, we need to store them
+ * in a dynamic structure during splits.
+ */
+typedef struct {
+    BTreeKey key;           // Cell key
+    u32 payload_size;       // Payload size in bytes
+    u8* payload;            // Dynamically allocated payload (must free)
+} TempCell;
+
+/*
+ * Free a TempCell array and all payloads
+ */
+static void free_temp_cells(TempCell* cells, u16 count) {
+    if (!cells) return;
+
+    for (u16 i = 0; i < count; i++) {
+        free(cells[i].payload);
+    }
+    free(cells);
+}
+
+/*
+ * Find split point based on cell sizes
+ *
+ * Goal: Split cells so that both pages are roughly half full by size
+ * (not necessarily by count, since cells are variable-length)
+ */
+static u16 find_split_point(TempCell* cells, u16 cell_count) {
+    u32 total_size = 0;
+    for (u16 i = 0; i < cell_count; i++) {
+        total_size += LEAF_CELL_SIZE(cells[i].payload_size) + sizeof(CellPointer);
+    }
+
+    u32 target_size = total_size / 2;
+    u32 accumulated_size = 0;
+
+    for (u16 i = 0; i < cell_count; i++) {
+        accumulated_size += LEAF_CELL_SIZE(cells[i].payload_size) + sizeof(CellPointer);
+        if (accumulated_size >= target_size) {
+            // Ensure at least one cell remains
+            return (i == 0) ? 1 : i;
+        }
+    }
+
+    // Fallback: split in the middle
+    return cell_count / 2;
+}
+
+/*
+ * Add a cell to a page (helper for split operations)
+ */
+static Status add_cell_to_page(Page* page, TempCell* cell) {
+    u32 cell_size = LEAF_CELL_SIZE(cell->payload_size);
+    u16 cell_count = page->generic.header.cell_count;
+
+    // Check if cell is too large for a page
+    u32 pointer_array_end = LEAF_NODE_HEADER_SIZE + (cell_count + 1) * sizeof(CellPointer);
+    u32 required_space = cell_size + sizeof(CellPointer);
+
+    if (page->generic.header.cell_content_offset < cell_size + pointer_array_end) {
+        return STATUS_FULL;  // Page full or cell too large
+    }
+
+    // Calculate cell offset (safe from underflow now)
+    u16 cell_offset = page->generic.header.cell_content_offset - cell_size;
+
+    // Double-check cell fits
+    if (cell_offset < pointer_array_end) {
+        return STATUS_FULL;
+    }
+
+    // Create cell in page
+    LeafCell* leaf_cell = (LeafCell*)(page->raw + cell_offset);
+    leaf_cell->key = cell->key;
+    leaf_cell->payload_size = cell->payload_size;
+    memcpy(leaf_cell->payload, cell->payload, cell->payload_size);
+
+    // Add cell pointer
+    CellPointer* cell_pointers = (CellPointer*)(page->raw + LEAF_NODE_HEADER_SIZE);
+    cell_pointers[cell_count] = cell_offset;
+
+    // Update header
+    page->generic.header.cell_count++;
+    page->generic.header.cell_content_offset = cell_offset;
+
+    return STATUS_SUCCESS;
+}
+
 /*
  * Initialize a new B-tree
  *
@@ -218,7 +312,8 @@ static int leaf_node_find_key(const Page* page, BTreeKey key) {
  * @param value_out  Output pointer for value
  * @return       STATUS_SUCCESS if found, STATUS_NOT_FOUND if not
  */
-static Status internal_node_search(BTree* btree, const Page* page, BTreeKey key, BTreeValue* value_out) {
+static Status internal_node_search(BTree* btree, const Page* page, BTreeKey key,
+                                   u8** payload_out, u32* size_out) {
     u16 cell_count = page->generic.header.cell_count;
 
     /* Find the appropriate child to follow */
@@ -262,13 +357,24 @@ follow_child:
         /* Get cell pointer */
         CellPointer cell_ptr = ((CellPointer*)(child_page.raw + LEAF_NODE_HEADER_SIZE))[index];
 
-        /* Get cell and return value */
+        /* Get cell and copy payload */
         LeafCell* cell = (LeafCell*)(child_page.raw + cell_ptr);
-        *value_out = cell->value;
+
+        /* Allocate memory for payload */
+        u8* payload_copy = malloc(cell->payload_size);
+        if (!payload_copy) {
+            return STATUS_NO_MEMORY;
+        }
+
+        /* Copy payload from cell */
+        memcpy(payload_copy, cell->payload, cell->payload_size);
+
+        *payload_out = payload_copy;
+        *size_out = cell->payload_size;
         return STATUS_SUCCESS;
     } else {
         /* Continue searching in internal node */
-        return internal_node_search(btree, &child_page, key, value_out);
+        return internal_node_search(btree, &child_page, key, payload_out, size_out);
     }
 }
 
@@ -276,16 +382,17 @@ follow_child:
  * Search for a key in the B-tree
  *
  * Traverses the tree from root to leaf, using binary search at each level.
- * Returns the value associated with the key if found.
+ * Returns the payload (serialized row data) associated with the key if found.
  *
- * @param btree      B-tree instance
- * @param key        Key to search for
- * @param value_out  Output pointer for value (if found)
- * @return           STATUS_SUCCESS if found, STATUS_NOT_FOUND if not found
+ * @param btree        B-tree instance
+ * @param key          Key to search for
+ * @param payload_out  Output pointer for payload (caller must free)
+ * @param size_out     Output pointer for payload size
+ * @return             STATUS_SUCCESS if found, STATUS_NOT_FOUND if not found
  */
-Status btree_search(BTree* btree, BTreeKey key, BTreeValue* value_out) {
+Status btree_search(BTree* btree, BTreeKey key, u8** payload_out, u32* size_out) {
     /* Validate parameters */
-    if (!btree || !value_out) {
+    if (!btree || !payload_out || !size_out) {
         return STATUS_INVALID_ARGUMENT;
     }
 
@@ -307,14 +414,25 @@ Status btree_search(BTree* btree, BTreeKey key, BTreeValue* value_out) {
         /* Get cell pointer */
         CellPointer cell_ptr = ((CellPointer*)(page.raw + LEAF_NODE_HEADER_SIZE))[index];
 
-        /* Get cell and return value */
+        /* Get cell and copy payload */
         LeafCell* cell = (LeafCell*)(page.raw + cell_ptr);
-        *value_out = cell->value;
+
+        /* Allocate memory for payload */
+        u8* payload_copy = malloc(cell->payload_size);
+        if (!payload_copy) {
+            return STATUS_NO_MEMORY;
+        }
+
+        /* Copy payload from cell */
+        memcpy(payload_copy, cell->payload, cell->payload_size);
+
+        *payload_out = payload_copy;
+        *size_out = cell->payload_size;
         return STATUS_SUCCESS;
 
     } else if (page.generic.header.page_type == PAGE_TYPE_TABLE_INTERNAL) {
         /* Search in internal node (recursive) */
-        return internal_node_search(btree, &page, key, value_out);
+        return internal_node_search(btree, &page, key, payload_out, size_out);
 
     } else {
         /* Invalid page type */
@@ -380,16 +498,18 @@ static u16 leaf_node_find_insert_position(const Page* page, BTreeKey key, bool* 
  *
  * When the root is a leaf and it's full, we need to split it.
  * This creates a new internal root and two leaf children.
+ * Uses TempCell structure to handle variable-length payloads.
  *
- * @param btree     B-tree instance
- * @param old_root  Full root leaf page
+ * @param btree         B-tree instance
+ * @param old_root      Full root leaf page
  * @param old_root_num  Page number of old root
- * @param new_key   Key to insert
- * @param new_value Value to insert
- * @return          STATUS_SUCCESS or error code
+ * @param new_key       Key to insert
+ * @param new_payload   Payload data to insert
+ * @param new_payload_size Size of payload in bytes
+ * @return              STATUS_SUCCESS or error code
  */
 static Status split_root_leaf(BTree* btree, Page* old_root, page_num_t old_root_num,
-                              BTreeKey new_key, BTreeValue new_value) {
+                              BTreeKey new_key, const u8* new_payload, u32 new_payload_size) {
     Status s;
 
     /* Allocate new pages */
@@ -401,44 +521,62 @@ static Status split_root_leaf(BTree* btree, Page* old_root, page_num_t old_root_
     s = pager_allocate_page(btree->pager, &right_leaf_num);
     if (s != STATUS_SUCCESS) return s;
 
-    /* Create temporary array to hold all keys + new key */
-    LeafCell all_cells[LEAF_NODE_MAX_CELLS + 1];
-    u16 total_cells = 0;
+    /* Collect all existing cells into TempCell array */
+    u16 cell_count = old_root->generic.header.cell_count;
+    TempCell* all_cells = malloc((cell_count + 1) * sizeof(TempCell));
+    if (!all_cells) {
+        return STATUS_NO_MEMORY;
+    }
 
     /* Copy existing cells from old root */
     CellPointer* old_cell_ptrs = (CellPointer*)(old_root->raw + LEAF_NODE_HEADER_SIZE);
-    for (u16 i = 0; i < LEAF_NODE_MAX_CELLS; i++) {
+    for (u16 i = 0; i < cell_count; i++) {
         LeafCell* cell = (LeafCell*)(old_root->raw + old_cell_ptrs[i]);
-        all_cells[total_cells++] = *cell;
+
+        all_cells[i].key = cell->key;
+        all_cells[i].payload_size = cell->payload_size;
+        all_cells[i].payload = malloc(cell->payload_size);
+        if (!all_cells[i].payload) {
+            free_temp_cells(all_cells, i);
+            return STATUS_NO_MEMORY;
+        }
+        memcpy(all_cells[i].payload, cell->payload, cell->payload_size);
     }
 
-    /* Insert new key in sorted position */
-    u16 insert_pos = total_cells;
-    for (u16 i = 0; i < total_cells; i++) {
+    /* Find insertion position for new cell */
+    u16 insert_pos = cell_count;
+    for (u16 i = 0; i < cell_count; i++) {
         if (new_key < all_cells[i].key) {
             insert_pos = i;
             break;
         } else if (new_key == all_cells[i].key) {
-            /* Update existing key */
-            all_cells[i].value = new_value;
-            insert_pos = total_cells; /* Signal no insert needed */
-            break;
+            /* Duplicate key */
+            free_temp_cells(all_cells, cell_count);
+            return STATUS_DUPLICATE_KEY;
         }
     }
 
-    /* Insert new cell at the correct position */
-    if (insert_pos < total_cells) {
-        /* Shift cells to make room */
-        for (u16 i = total_cells; i > insert_pos; i--) {
+    /* Shift cells to make room */
+    if (insert_pos < cell_count) {
+        for (u16 i = cell_count; i > insert_pos; i--) {
             all_cells[i] = all_cells[i - 1];
         }
     }
-    all_cells[insert_pos].key = new_key;
-    all_cells[insert_pos].value = new_value;
-    total_cells++;
 
-    /* Split point: half the cells */
-    u16 split_index = total_cells / 2;
+    /* Insert new cell */
+    all_cells[insert_pos].key = new_key;
+    all_cells[insert_pos].payload_size = new_payload_size;
+    all_cells[insert_pos].payload = malloc(new_payload_size);
+    if (!all_cells[insert_pos].payload) {
+        free_temp_cells(all_cells, cell_count);
+        return STATUS_NO_MEMORY;
+    }
+    memcpy(all_cells[insert_pos].payload, new_payload, new_payload_size);
+
+    u16 total_cells = cell_count + 1;
+
+    /* Find split point based on cell sizes */
+    u16 split_index = find_split_point(all_cells, total_cells);
 
     /* Create left leaf (reuse old root page) */
     Page left_leaf = {0};
@@ -448,7 +586,7 @@ static Status split_root_leaf(BTree* btree, Page* old_root, page_num_t old_root_
     left_leaf.generic.header.free_block_offset = 0;
     left_leaf.table_leaf.btree_header.is_root = 0;
     left_leaf.table_leaf.btree_header.parent = new_root_num;
-    left_leaf.table_leaf.next_leaf = right_leaf_num;  /* Link to right sibling */
+    left_leaf.table_leaf.next_leaf = right_leaf_num;
 
     /* Create right leaf */
     Page right_leaf = {0};
@@ -458,28 +596,24 @@ static Status split_root_leaf(BTree* btree, Page* old_root, page_num_t old_root_
     right_leaf.generic.header.free_block_offset = 0;
     right_leaf.table_leaf.btree_header.is_root = 0;
     right_leaf.table_leaf.btree_header.parent = new_root_num;
-    right_leaf.table_leaf.next_leaf = INVALID_PAGE_NUM;  /* Rightmost leaf */
+    right_leaf.table_leaf.next_leaf = INVALID_PAGE_NUM;
 
-    /* Distribute cells */
-    CellPointer* left_ptrs = (CellPointer*)(left_leaf.raw + LEAF_NODE_HEADER_SIZE);
-    CellPointer* right_ptrs = (CellPointer*)(right_leaf.raw + LEAF_NODE_HEADER_SIZE);
-
-    /* Left half */
+    /* Distribute cells to left half */
     for (u16 i = 0; i < split_index; i++) {
-        u16 offset = left_leaf.generic.header.cell_content_offset - LEAF_CELL_SIZE;
-        LeafCell* cell = (LeafCell*)(left_leaf.raw + offset);
-        *cell = all_cells[i];
-        left_ptrs[left_leaf.generic.header.cell_count++] = offset;
-        left_leaf.generic.header.cell_content_offset = offset;
+        s = add_cell_to_page(&left_leaf, &all_cells[i]);
+        if (s != STATUS_SUCCESS) {
+            free_temp_cells(all_cells, total_cells);
+            return s;
+        }
     }
 
-    /* Right half */
+    /* Distribute cells to right half */
     for (u16 i = split_index; i < total_cells; i++) {
-        u16 offset = right_leaf.generic.header.cell_content_offset - LEAF_CELL_SIZE;
-        LeafCell* cell = (LeafCell*)(right_leaf.raw + offset);
-        *cell = all_cells[i];
-        right_ptrs[right_leaf.generic.header.cell_count++] = offset;
-        right_leaf.generic.header.cell_content_offset = offset;
+        s = add_cell_to_page(&right_leaf, &all_cells[i]);
+        if (s != STATUS_SUCCESS) {
+            free_temp_cells(all_cells, total_cells);
+            return s;
+        }
     }
 
     /* Create new internal root */
@@ -503,16 +637,28 @@ static Status split_root_leaf(BTree* btree, Page* old_root, page_num_t old_root_
 
     /* Write all pages */
     s = pager_write_page(btree->pager, old_root_num, &left_leaf);
-    if (s != STATUS_SUCCESS) return s;
+    if (s != STATUS_SUCCESS) {
+        free_temp_cells(all_cells, total_cells);
+        return s;
+    }
 
     s = pager_write_page(btree->pager, right_leaf_num, &right_leaf);
-    if (s != STATUS_SUCCESS) return s;
+    if (s != STATUS_SUCCESS) {
+        free_temp_cells(all_cells, total_cells);
+        return s;
+    }
 
     s = pager_write_page(btree->pager, new_root_num, &new_root);
-    if (s != STATUS_SUCCESS) return s;
+    if (s != STATUS_SUCCESS) {
+        free_temp_cells(all_cells, total_cells);
+        return s;
+    }
 
     /* Update B-tree root */
     btree->root_page_num = new_root_num;
+
+    /* Cleanup */
+    free_temp_cells(all_cells, total_cells);
 
     return STATUS_SUCCESS;
 }
@@ -552,7 +698,7 @@ static u16 internal_node_find_insert_position(const Page* page, BTreeKey key) {
  * Forward declarations for mutual recursion
  */
 static Status insert_into_parent(BTree* btree, page_num_t left_child, BTreeKey key, page_num_t right_child);
-static Status split_non_root_leaf(BTree* btree, page_num_t leaf_num, BTreeKey new_key, BTreeValue new_value);
+static Status split_non_root_leaf(BTree* btree, page_num_t leaf_num, BTreeKey new_key, const u8* new_payload, u32 new_payload_size);
 
 /*
  * Helper: Split a non-root internal node
@@ -685,15 +831,17 @@ static Status split_internal_node(BTree* btree, page_num_t internal_num,
  * Helper: Split a non-root leaf node
  *
  * Splits a full leaf node and inserts the new key into the appropriate half.
+ * Uses TempCell structure to handle variable-length payloads.
  *
- * @param btree      B-tree instance
- * @param leaf_num   Page number of leaf to split
- * @param new_key    Key to insert
- * @param new_value  Value to insert
- * @return           STATUS_SUCCESS or error code
+ * @param btree         B-tree instance
+ * @param leaf_num      Page number of leaf to split
+ * @param new_key       Key to insert
+ * @param new_payload   Payload data to insert
+ * @param new_payload_size Size of payload in bytes
+ * @return              STATUS_SUCCESS or error code
  */
 static Status split_non_root_leaf(BTree* btree, page_num_t leaf_num,
-                                   BTreeKey new_key, BTreeValue new_value) {
+                                   BTreeKey new_key, const u8* new_payload, u32 new_payload_size) {
     Status s;
 
     /* Read the full leaf */
@@ -709,66 +857,62 @@ static Status split_non_root_leaf(BTree* btree, page_num_t leaf_num,
     s = pager_allocate_page(btree->pager, &right_sibling_num);
     if (s != STATUS_SUCCESS) return s;
 
-    /* Collect all cells + new cell into temporary array */
-    LeafCell all_cells[LEAF_NODE_MAX_CELLS + 1];
-    u16 total_cells = 0;
+    /* Collect all existing cells into TempCell array */
+    u16 cell_count = old_leaf.generic.header.cell_count;
+    TempCell* all_cells = malloc((cell_count + 1) * sizeof(TempCell));
+    if (!all_cells) {
+        return STATUS_NO_MEMORY;
+    }
 
     /* Copy existing cells */
     CellPointer* old_cell_ptrs = (CellPointer*)(old_leaf.raw + LEAF_NODE_HEADER_SIZE);
-    for (u16 i = 0; i < LEAF_NODE_MAX_CELLS; i++) {
+    for (u16 i = 0; i < cell_count; i++) {
         LeafCell* cell = (LeafCell*)(old_leaf.raw + old_cell_ptrs[i]);
-        all_cells[total_cells++] = *cell;
+
+        all_cells[i].key = cell->key;
+        all_cells[i].payload_size = cell->payload_size;
+        all_cells[i].payload = malloc(cell->payload_size);
+        if (!all_cells[i].payload) {
+            free_temp_cells(all_cells, i);
+            return STATUS_NO_MEMORY;
+        }
+        memcpy(all_cells[i].payload, cell->payload, cell->payload_size);
     }
 
-    /* Find position and insert new cell */
-    u16 insert_pos = total_cells;
-    bool key_found = false;
-    for (u16 i = 0; i < total_cells; i++) {
+    /* Find insertion position for new cell */
+    u16 insert_pos = cell_count;
+    for (u16 i = 0; i < cell_count; i++) {
         if (new_key < all_cells[i].key) {
             insert_pos = i;
             break;
         } else if (new_key == all_cells[i].key) {
-            /* Update existing key - no split needed */
-            all_cells[i].value = new_value;
-            key_found = true;
-            insert_pos = total_cells;  /* Don't insert new cell */
-            break;
+            /* Duplicate key - should not happen since insert_into_leaf checks */
+            free_temp_cells(all_cells, cell_count);
+            return STATUS_DUPLICATE_KEY;
         }
     }
 
-    /* If key already exists, update and return without split */
-    if (key_found) {
-        /* Reconstruct the leaf with updated value */
-        Page updated_leaf = {0};
-        updated_leaf.generic.header.page_type = PAGE_TYPE_TABLE_LEAF;
-        updated_leaf.generic.header.cell_count = 0;
-        updated_leaf.generic.header.cell_content_offset = PAGE_SIZE;
-        updated_leaf.generic.header.free_block_offset = 0;
-        updated_leaf.table_leaf.btree_header = old_leaf.table_leaf.btree_header;
-
-        CellPointer* updated_ptrs = (CellPointer*)(updated_leaf.raw + LEAF_NODE_HEADER_SIZE);
-        for (u16 i = 0; i < total_cells; i++) {
-            u16 offset = updated_leaf.generic.header.cell_content_offset - LEAF_CELL_SIZE;
-            LeafCell* cell = (LeafCell*)(updated_leaf.raw + offset);
-            *cell = all_cells[i];
-            updated_ptrs[updated_leaf.generic.header.cell_count++] = offset;
-            updated_leaf.generic.header.cell_content_offset = offset;
-        }
-
-        return pager_write_page(btree->pager, leaf_num, &updated_leaf);
-    }
-
-    if (insert_pos < total_cells) {
-        for (u16 i = total_cells; i > insert_pos; i--) {
+    /* Shift cells to make room */
+    if (insert_pos < cell_count) {
+        for (u16 i = cell_count; i > insert_pos; i--) {
             all_cells[i] = all_cells[i - 1];
         }
     }
-    all_cells[insert_pos].key = new_key;
-    all_cells[insert_pos].value = new_value;
-    total_cells++;
 
-    /* Split point */
-    u16 split_index = total_cells / 2;
+    /* Insert new cell */
+    all_cells[insert_pos].key = new_key;
+    all_cells[insert_pos].payload_size = new_payload_size;
+    all_cells[insert_pos].payload = malloc(new_payload_size);
+    if (!all_cells[insert_pos].payload) {
+        free_temp_cells(all_cells, cell_count);
+        return STATUS_NO_MEMORY;
+    }
+    memcpy(all_cells[insert_pos].payload, new_payload, new_payload_size);
+
+    u16 total_cells = cell_count + 1;
+
+    /* Find split point based on cell sizes */
+    u16 split_index = find_split_point(all_cells, total_cells);
 
     /* Create left leaf (reuse old page) */
     Page left_leaf = {0};
@@ -776,9 +920,9 @@ static Status split_non_root_leaf(BTree* btree, page_num_t leaf_num,
     left_leaf.generic.header.cell_count = 0;
     left_leaf.generic.header.cell_content_offset = PAGE_SIZE;
     left_leaf.generic.header.free_block_offset = 0;
-    left_leaf.table_leaf.btree_header.is_root = 0;  /* Not root anymore */
+    left_leaf.table_leaf.btree_header.is_root = 0;
     left_leaf.table_leaf.btree_header.parent = old_leaf.table_leaf.btree_header.parent;
-    left_leaf.table_leaf.next_leaf = right_sibling_num;  /* Link to right sibling */
+    left_leaf.table_leaf.next_leaf = right_sibling_num;
 
     /* Create right leaf */
     Page right_leaf = {0};
@@ -788,37 +932,45 @@ static Status split_non_root_leaf(BTree* btree, page_num_t leaf_num,
     right_leaf.generic.header.free_block_offset = 0;
     right_leaf.table_leaf.btree_header.is_root = 0;
     right_leaf.table_leaf.btree_header.parent = old_leaf.table_leaf.btree_header.parent;
-    right_leaf.table_leaf.next_leaf = old_next_leaf;  /* Maintain linked list */
+    right_leaf.table_leaf.next_leaf = old_next_leaf;
 
-    /* Distribute cells */
-    CellPointer* left_ptrs = (CellPointer*)(left_leaf.raw + LEAF_NODE_HEADER_SIZE);
-    CellPointer* right_ptrs = (CellPointer*)(right_leaf.raw + LEAF_NODE_HEADER_SIZE);
-
+    /* Distribute cells to left half */
     for (u16 i = 0; i < split_index; i++) {
-        u16 offset = left_leaf.generic.header.cell_content_offset - LEAF_CELL_SIZE;
-        LeafCell* cell = (LeafCell*)(left_leaf.raw + offset);
-        *cell = all_cells[i];
-        left_ptrs[left_leaf.generic.header.cell_count++] = offset;
-        left_leaf.generic.header.cell_content_offset = offset;
+        s = add_cell_to_page(&left_leaf, &all_cells[i]);
+        if (s != STATUS_SUCCESS) {
+            free_temp_cells(all_cells, total_cells);
+            return s;
+        }
     }
 
+    /* Distribute cells to right half */
     for (u16 i = split_index; i < total_cells; i++) {
-        u16 offset = right_leaf.generic.header.cell_content_offset - LEAF_CELL_SIZE;
-        LeafCell* cell = (LeafCell*)(right_leaf.raw + offset);
-        *cell = all_cells[i];
-        right_ptrs[right_leaf.generic.header.cell_count++] = offset;
-        right_leaf.generic.header.cell_content_offset = offset;
+        s = add_cell_to_page(&right_leaf, &all_cells[i]);
+        if (s != STATUS_SUCCESS) {
+            free_temp_cells(all_cells, total_cells);
+            return s;
+        }
     }
 
     /* Write both leaves */
     s = pager_write_page(btree->pager, leaf_num, &left_leaf);
-    if (s != STATUS_SUCCESS) return s;
+    if (s != STATUS_SUCCESS) {
+        free_temp_cells(all_cells, total_cells);
+        return s;
+    }
 
     s = pager_write_page(btree->pager, right_sibling_num, &right_leaf);
-    if (s != STATUS_SUCCESS) return s;
+    if (s != STATUS_SUCCESS) {
+        free_temp_cells(all_cells, total_cells);
+        return s;
+    }
 
     /* Push first key of right sibling up to parent */
     BTreeKey split_key = all_cells[split_index].key;
+
+    /* Cleanup */
+    free_temp_cells(all_cells, total_cells);
+
     return insert_into_parent(btree, leaf_num, split_key, right_sibling_num);
 }
 
@@ -975,17 +1127,18 @@ static Status insert_into_parent(BTree* btree, page_num_t left_child,
 /*
  * Helper: Insert into a leaf node
  *
- * Inserts a key-value pair into a leaf node.
+ * Inserts a key-payload pair into a leaf node.
  * If the node is full, triggers a split.
  *
- * @param btree      B-tree instance
- * @param leaf_num   Page number of leaf
- * @param key        Key to insert
- * @param value      Value to insert
- * @return           STATUS_SUCCESS or error code
+ * @param btree         B-tree instance
+ * @param leaf_num      Page number of leaf
+ * @param key           Key to insert
+ * @param payload       Payload data to insert
+ * @param payload_size  Size of payload in bytes
+ * @return              STATUS_SUCCESS or error code
  */
 static Status insert_into_leaf(BTree* btree, page_num_t leaf_num,
-                               BTreeKey key, BTreeValue value) {
+                               BTreeKey key, const u8* payload, u32 payload_size) {
     Page page;
     Status s = pager_read_page(btree->pager, leaf_num, &page);
     if (s != STATUS_SUCCESS) {
@@ -999,27 +1152,29 @@ static Status insert_into_leaf(BTree* btree, page_num_t leaf_num,
     u16 insert_index = leaf_node_find_insert_position(&page, key, &key_exists);
 
     if (key_exists) {
-        /* Key already exists - update the value */
-        CellPointer cell_ptr = ((CellPointer*)(page.raw + LEAF_NODE_HEADER_SIZE))[insert_index];
-        LeafCell* cell = (LeafCell*)(page.raw + cell_ptr);
-        cell->value = value;
-
-        /* Write updated page back */
-        s = pager_write_page(btree->pager, leaf_num, &page);
-        return s;
+        /* Key already exists - update not supported yet (would need page reconstruction) */
+        /* For now, treat as duplicate key error */
+        return STATUS_DUPLICATE_KEY;
     }
 
-    /* Check if node is full */
-    if (cell_count >= LEAF_NODE_MAX_CELLS) {
-        /* P1.15: Split the leaf node */
-        return split_non_root_leaf(btree, leaf_num, key, value);
+    /* Calculate space needed for new cell */
+    u32 new_cell_size = LEAF_CELL_SIZE(payload_size);
+    u32 pointer_array_end = LEAF_NODE_HEADER_SIZE + (cell_count + 1) * sizeof(CellPointer);
+    u32 required_space = new_cell_size + sizeof(CellPointer);
+    u32 available_space = page.generic.header.cell_content_offset - pointer_array_end;
+
+    /* Check if node has space or if cell is too large */
+    if (available_space < required_space || cell_count >= LEAF_NODE_MAX_CELLS) {
+        /* Node is full or cell doesn't fit - split */
+        return split_non_root_leaf(btree, leaf_num, key, payload, payload_size);
     }
 
     /* Node has space - insert normally */
-    u16 cell_offset = page.generic.header.cell_content_offset - LEAF_CELL_SIZE;
+    u16 cell_offset = page.generic.header.cell_content_offset - new_cell_size;
     LeafCell* new_cell = (LeafCell*)(page.raw + cell_offset);
     new_cell->key = key;
-    new_cell->value = value;
+    new_cell->payload_size = payload_size;
+    memcpy(new_cell->payload, payload, payload_size);
 
     /* Get cell pointer array */
     CellPointer* cell_pointers = (CellPointer*)(page.raw + LEAF_NODE_HEADER_SIZE);
@@ -1089,19 +1244,21 @@ follow_child:
 }
 
 /*
- * Insert a key-value pair into the B-tree
+ * Insert a key-payload pair into the B-tree
  *
- * P1.15: Complete implementation with cascading splits.
+ * Complete implementation with cascading splits.
  * Handles all split scenarios including non-root leaf and internal node splits.
+ * Now supports variable-length payloads (serialized row data).
  *
- * @param btree  B-tree instance
- * @param key    Key to insert
- * @param value  Value to associate with key
- * @return       STATUS_SUCCESS or error code
+ * @param btree         B-tree instance
+ * @param key           Key to insert (PRIMARY KEY)
+ * @param payload       Payload data to insert (serialized row)
+ * @param payload_size  Size of payload in bytes
+ * @return              STATUS_SUCCESS or error code
  */
-Status btree_insert(BTree* btree, BTreeKey key, BTreeValue value) {
+Status btree_insert(BTree* btree, BTreeKey key, const u8* payload, u32 payload_size) {
     /* Validate parameters */
-    if (!btree) {
+    if (!btree || !payload) {
         return STATUS_INVALID_ARGUMENT;
     }
 
@@ -1117,29 +1274,20 @@ Status btree_insert(BTree* btree, BTreeKey key, BTreeValue value) {
         /* Root is a leaf */
         u16 cell_count = page.generic.header.cell_count;
 
-        /* Find insertion position */
-        bool key_exists = false;
-        u16 insert_index = leaf_node_find_insert_position(&page, key, &key_exists);
+        /* Calculate space needed */
+        u32 new_cell_size = LEAF_CELL_SIZE(payload_size);
+        u32 pointer_array_end = LEAF_NODE_HEADER_SIZE + (cell_count + 1) * sizeof(CellPointer);
+        u32 required_space = new_cell_size + sizeof(CellPointer);
+        u32 available_space = page.generic.header.cell_content_offset - pointer_array_end;
 
-        if (key_exists) {
-            /* Key already exists - update the value */
-            CellPointer cell_ptr = ((CellPointer*)(page.raw + LEAF_NODE_HEADER_SIZE))[insert_index];
-            LeafCell* cell = (LeafCell*)(page.raw + cell_ptr);
-            cell->value = value;
-
-            /* Write updated page back */
-            s = pager_write_page(btree->pager, btree->root_page_num, &page);
-            return s;
-        }
-
-        /* Check if node is full - trigger split */
-        if (cell_count >= LEAF_NODE_MAX_CELLS) {
+        /* Check if node is full or cell doesn't fit */
+        if (available_space < required_space || cell_count >= LEAF_NODE_MAX_CELLS) {
             /* Split the root leaf */
-            return split_root_leaf(btree, &page, btree->root_page_num, key, value);
+            return split_root_leaf(btree, &page, btree->root_page_num, key, payload, payload_size);
         }
 
         /* Insert into non-full root leaf */
-        return insert_into_leaf(btree, btree->root_page_num, key, value);
+        return insert_into_leaf(btree, btree->root_page_num, key, payload, payload_size);
 
     } else if (page.generic.header.page_type == PAGE_TYPE_TABLE_INTERNAL) {
         /* Root is internal - find the correct leaf */
@@ -1150,7 +1298,7 @@ Status btree_insert(BTree* btree, BTreeKey key, BTreeValue value) {
         }
 
         /* Insert into the leaf */
-        return insert_into_leaf(btree, leaf_num, key, value);
+        return insert_into_leaf(btree, leaf_num, key, payload, payload_size);
 
     } else {
         /* Invalid page type */
@@ -1342,16 +1490,18 @@ Status cursor_get_key(Cursor* cursor, BTreeKey* key_out) {
 }
 
 /*
- * Get the value at the current cursor position
+ * Get the payload at the current cursor position
  *
- * Returns the value the cursor is currently pointing to.
+ * Returns the serialized row data the cursor is currently pointing to.
+ * The payload is allocated and must be freed by the caller.
  *
- * @param cursor     Cursor instance
- * @param value_out  Output pointer for value
- * @return           STATUS_SUCCESS or STATUS_NOT_FOUND if at end
+ * @param cursor       Cursor instance
+ * @param payload_out  Output pointer for payload data (caller must free)
+ * @param size_out     Output pointer for payload size in bytes
+ * @return             STATUS_SUCCESS or STATUS_NOT_FOUND if at end
  */
-Status cursor_get_value(Cursor* cursor, BTreeValue* value_out) {
-    if (!cursor || !value_out) {
+Status cursor_get_value(Cursor* cursor, u8** payload_out, u32* size_out) {
+    if (!cursor || !payload_out || !size_out) {
         return STATUS_INVALID_ARGUMENT;
     }
 
@@ -1372,7 +1522,18 @@ Status cursor_get_value(Cursor* cursor, BTreeValue* value_out) {
 
     /* Get cell */
     LeafCell* cell = (LeafCell*)(page.raw + cell_ptr);
-    *value_out = cell->value;
+
+    /* Allocate memory for payload */
+    u8* payload_copy = malloc(cell->payload_size);
+    if (!payload_copy) {
+        return STATUS_NO_MEMORY;
+    }
+
+    /* Copy payload from cell */
+    memcpy(payload_copy, cell->payload, cell->payload_size);
+
+    *payload_out = payload_copy;
+    *size_out = cell->payload_size;
 
     return STATUS_SUCCESS;
 }
