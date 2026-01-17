@@ -324,6 +324,103 @@ void repl_free(REPL* repl) {
  * Display Functions
  * ============================================================ */
 
+void format_result(const ResultSet* result_set, FILE* fp) {
+    if (!result_set || !fp) {
+        return;
+    }
+
+    const ResultSet* rs = result_set;
+
+    // Calculate column widths
+    size_t* col_widths = malloc(rs->column_count * sizeof(size_t));
+    if (!col_widths) {
+        return;
+    }
+
+    // Initialize with column name lengths
+    for (size_t i = 0; i < rs->column_count; i++) {
+        col_widths[i] = strlen(rs->column_names[i]);
+    }
+
+    // Check data widths
+    for (size_t row = 0; row < rs->row_count; row++) {
+        for (size_t col = 0; col < rs->column_count; col++) {
+            Value* val = rs->rows[row][col];
+            size_t width = 0;
+
+            if (val->type == TYPE_INTEGER) {
+                char buf[32];
+                snprintf(buf, sizeof(buf), "%lld", (long long)val->data.integer_value);
+                width = strlen(buf);
+            } else if (val->type == TYPE_TEXT) {
+                width = val->data.text_value ? strlen(val->data.text_value) : 4; // "NULL"
+            }
+
+            if (width > col_widths[col]) {
+                col_widths[col] = width;
+            }
+        }
+    }
+
+    // Print header border
+    fprintf(fp, "+");
+    for (size_t i = 0; i < rs->column_count; i++) {
+        for (size_t j = 0; j < col_widths[i] + 2; j++) {
+            fprintf(fp, "-");
+        }
+        fprintf(fp, "+");
+    }
+    fprintf(fp, "\n");
+
+    // Print column headers
+    fprintf(fp, "|");
+    for (size_t i = 0; i < rs->column_count; i++) {
+        fprintf(fp, " %-*s |", (int)col_widths[i], rs->column_names[i]);
+    }
+    fprintf(fp, "\n");
+
+    // Print header separator
+    fprintf(fp, "+");
+    for (size_t i = 0; i < rs->column_count; i++) {
+        for (size_t j = 0; j < col_widths[i] + 2; j++) {
+            fprintf(fp, "-");
+        }
+        fprintf(fp, "+");
+    }
+    fprintf(fp, "\n");
+
+    // Print data rows
+    for (size_t row = 0; row < rs->row_count; row++) {
+        fprintf(fp, "|");
+        for (size_t col = 0; col < rs->column_count; col++) {
+            Value* val = rs->rows[row][col];
+
+            if (val->type == TYPE_INTEGER) {
+                fprintf(fp, " %*lld |", (int)col_widths[col], (long long)val->data.integer_value);
+            } else if (val->type == TYPE_TEXT) {
+                const char* text = val->data.text_value ? val->data.text_value : "NULL";
+                fprintf(fp, " %-*s |", (int)col_widths[col], text);
+            }
+        }
+        fprintf(fp, "\n");
+    }
+
+    // Print bottom border
+    fprintf(fp, "+");
+    for (size_t i = 0; i < rs->column_count; i++) {
+        for (size_t j = 0; j < col_widths[i] + 2; j++) {
+            fprintf(fp, "-");
+        }
+        fprintf(fp, "+");
+    }
+    fprintf(fp, "\n");
+
+    // Print row count
+    fprintf(fp, "(%zu row%s)\n", rs->row_count, rs->row_count == 1 ? "" : "s");
+
+    free(col_widths);
+}
+
 void repl_display_result(const ExecuteResult* result) {
     if (!result) {
         return;
@@ -341,92 +438,7 @@ void repl_display_result(const ExecuteResult* result) {
 
     // Display result set if present
     if (result->result_set && result->result_set->row_count > 0) {
-        ResultSet* rs = result->result_set;
-
-        // Calculate column widths
-        size_t* col_widths = malloc(rs->column_count * sizeof(size_t));
-        if (!col_widths) {
-            return;
-        }
-
-        // Initialize with column name lengths
-        for (size_t i = 0; i < rs->column_count; i++) {
-            col_widths[i] = strlen(rs->column_names[i]);
-        }
-
-        // Check data widths
-        for (size_t row = 0; row < rs->row_count; row++) {
-            for (size_t col = 0; col < rs->column_count; col++) {
-                Value* val = rs->rows[row][col];
-                size_t width = 0;
-
-                if (val->type == TYPE_INTEGER) {
-                    char buf[32];
-                    snprintf(buf, sizeof(buf), "%lld", (long long)val->data.integer_value);
-                    width = strlen(buf);
-                } else if (val->type == TYPE_TEXT) {
-                    width = val->data.text_value ? strlen(val->data.text_value) : 4; // "NULL"
-                }
-
-                if (width > col_widths[col]) {
-                    col_widths[col] = width;
-                }
-            }
-        }
-
-        // Print header
-        printf("+");
-        for (size_t i = 0; i < rs->column_count; i++) {
-            for (size_t j = 0; j < col_widths[i] + 2; j++) {
-                printf("-");
-            }
-            printf("+");
-        }
-        printf("\n");
-
-        printf("|");
-        for (size_t i = 0; i < rs->column_count; i++) {
-            printf(" %-*s |", (int)col_widths[i], rs->column_names[i]);
-        }
-        printf("\n");
-
-        printf("+");
-        for (size_t i = 0; i < rs->column_count; i++) {
-            for (size_t j = 0; j < col_widths[i] + 2; j++) {
-                printf("-");
-            }
-            printf("+");
-        }
-        printf("\n");
-
-        // Print rows
-        for (size_t row = 0; row < rs->row_count; row++) {
-            printf("|");
-            for (size_t col = 0; col < rs->column_count; col++) {
-                Value* val = rs->rows[row][col];
-
-                if (val->type == TYPE_INTEGER) {
-                    printf(" %*lld |", (int)col_widths[col], (long long)val->data.integer_value);
-                } else if (val->type == TYPE_TEXT) {
-                    const char* text = val->data.text_value ? val->data.text_value : "NULL";
-                    printf(" %-*s |", (int)col_widths[col], text);
-                }
-            }
-            printf("\n");
-        }
-
-        printf("+");
-        for (size_t i = 0; i < rs->column_count; i++) {
-            for (size_t j = 0; j < col_widths[i] + 2; j++) {
-                printf("-");
-            }
-            printf("+");
-        }
-        printf("\n");
-
-        printf("(%zu row%s)\n", rs->row_count, rs->row_count == 1 ? "" : "s");
-
-        free(col_widths);
+        format_result(result->result_set, stdout);
     }
 }
 

@@ -6,6 +6,7 @@
 #include "executor.h"
 #include "parser.h"
 #include "pager.h"
+#include <stdio.h>
 
 /*
  * MojoDB REPL (Read-Eval-Print Loop)
@@ -80,6 +81,22 @@ void repl_free(REPL* repl);
 /* ============================================================
  * Display Functions
  * ============================================================ */
+
+/**
+ * Format result set as a table and write to file pointer.
+ *
+ * Creates formatted table with:
+ * - Column headers with proper alignment
+ * - Separator lines using +, -, | characters
+ * - Data rows with values aligned by column
+ * - Row count summary at the end
+ *
+ * Handles empty result sets, NULL values, and varying column widths.
+ *
+ * @param result_set Result set to format (can be NULL)
+ * @param fp File pointer to write output (typically stdout)
+ */
+void format_result(const ResultSet* result_set, FILE* fp);
 
 /**
  * Display execution result to user.
