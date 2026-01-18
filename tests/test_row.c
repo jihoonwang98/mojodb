@@ -314,7 +314,7 @@ void test_row_deserialize_mixed_types(void) {
     buffer[0] = 1;              // id = 1
     buffer[8] = 3;              // name length = 3
     memcpy(buffer + 12, "Bob", 3);
-    buffer[8 + 4100] = 30;      // age = 30
+    buffer[4012] = 30;          // age = 30 (offset: 8 + 4004 for TEXT field)
 
     // Deserialize
     Row* row = row_deserialize(buffer, schema);

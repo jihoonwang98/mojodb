@@ -2,6 +2,72 @@
 #include "btree.h"
 
 /* ============================================================
+ * Helper Functions for Variable-Length Payload API
+ * ============================================================ */
+
+/**
+ * int64_t 값으로부터 payload 생성 (테스트용)
+ * static buffer 반환 - free 불필요
+ */
+static inline const u8* create_int64_payload(int64_t value, u32* size_out) {
+    static int64_t value_buffer;
+    value_buffer = value;
+    *size_out = sizeof(int64_t);
+    return (const u8*)&value_buffer;
+}
+
+/**
+ * payload에서 int64_t 값 추출
+ */
+static inline int64_t extract_int64_from_payload(const u8* payload, u32 payload_size) {
+    TEST_ASSERT_EQUAL_UINT32(sizeof(int64_t), payload_size);
+    return *(int64_t*)payload;
+}
+
+/**
+ * int64 값을 btree에 삽입 (테스트 코드 가독성 향상)
+ */
+static inline Status test_insert_int64(BTree* btree, BTreeKey key, int64_t value) {
+    u32 size;
+    const u8* payload = create_int64_payload(value, &size);
+    return btree_insert(btree, key, payload, size);
+}
+
+/**
+ * btree 검색 후 int64 값 추출
+ * 메모리 자동 해제 포함!
+ */
+static inline Status test_search_int64(BTree* btree, BTreeKey key, int64_t* value_out) {
+    u8* payload = NULL;
+    u32 payload_size = 0;
+    Status s = btree_search(btree, key, &payload, &payload_size);
+
+    if (s == STATUS_SUCCESS) {
+        *value_out = extract_int64_from_payload(payload, payload_size);
+        free(payload);  // 핵심: 메모리 해제!
+    }
+
+    return s;
+}
+
+/**
+ * cursor에서 int64 값 가져오기
+ * 메모리 자동 해제 포함!
+ */
+static inline Status test_cursor_get_int64(Cursor* cursor, int64_t* value_out) {
+    u8* payload = NULL;
+    u32 payload_size = 0;
+    Status s = cursor_get_value(cursor, &payload, &payload_size);
+
+    if (s == STATUS_SUCCESS) {
+        *value_out = extract_int64_from_payload(payload, payload_size);
+        free(payload);  // 핵심: 메모리 해제!
+    }
+
+    return s;
+}
+
+/* ============================================================
  * P1.20 Tests: Persistence - Integration Tests
  * ============================================================ */
 
@@ -14,9 +80,9 @@ void test_persistence_basic(void) {
     btree_init(pager1, &btree1);
 
     /* Insert a few keys */
-    btree_insert(btree1, 10, 100);
-    btree_insert(btree1, 20, 200);
-    btree_insert(btree1, 30, 300);
+    test_insert_int64(btree1, 10, 100);
+    test_insert_int64(btree1, 20, 200);
+    test_insert_int64(btree1, 30, 300);
 
     btree_close(btree1);
     pager_close(pager1);
@@ -34,16 +100,16 @@ void test_persistence_basic(void) {
     btree_open(pager2, root_num, &btree2);
 
     /* Verify all keys exist with correct values */
-    BTreeValue value;
-    Status s = btree_search(btree2, 10, &value);
+    int64_t value;
+    Status s = test_search_int64(btree2, 10, &value);
     TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
     TEST_ASSERT_EQUAL_INT(100, value);
 
-    s = btree_search(btree2, 20, &value);
+    s = test_search_int64(btree2, 20, &value);
     TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
     TEST_ASSERT_EQUAL_INT(200, value);
 
-    s = btree_search(btree2, 30, &value);
+    s = test_search_int64(btree2, 30, &value);
     TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
     TEST_ASSERT_EQUAL_INT(300, value);
 
@@ -60,7 +126,7 @@ void test_persistence_multiple_keys(void) {
     btree_init(pager1, &btree1);
 
     for (int i = 0; i < 100; i++) {
-        btree_insert(btree1, i, i * 10);
+        test_insert_int64(btree1, i, i * 10);
     }
 
     btree_close(btree1);
@@ -79,8 +145,8 @@ void test_persistence_multiple_keys(void) {
     btree_open(pager2, root_num, &btree2);
 
     for (int i = 0; i < 100; i++) {
-        BTreeValue value;
-        Status s = btree_search(btree2, i, &value);
+        int64_t value;
+        Status s = test_search_int64(btree2, i, &value);
         TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
         TEST_ASSERT_EQUAL_INT(i * 10, value);
     }
@@ -99,7 +165,7 @@ void test_persistence_after_split(void) {
 
     /* Insert 300 keys (triggers split) */
     for (int i = 0; i < 300; i++) {
-        Status s = btree_insert(btree1, i, i * 100);
+        Status s = test_insert_int64(btree1, i, i * 100);
         TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
     }
 
@@ -120,8 +186,8 @@ void test_persistence_after_split(void) {
 
     /* Verify all keys searchable */
     for (int i = 0; i < 300; i++) {
-        BTreeValue value;
-        Status s = btree_search(btree2, i, &value);
+        int64_t value;
+        Status s = test_search_int64(btree2, i, &value);
         TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
         TEST_ASSERT_EQUAL_INT(i * 100, value);
     }
@@ -144,7 +210,7 @@ void test_persistence_large_dataset(void) {
     btree_init(pager1, &btree1);
 
     for (int i = 0; i < 1000; i++) {
-        Status s = btree_insert(btree1, i, i * 1000);
+        Status s = test_insert_int64(btree1, i, i * 1000);
         TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
     }
 
@@ -164,8 +230,8 @@ void test_persistence_large_dataset(void) {
     btree_open(pager2, root_num, &btree2);
 
     for (int i = 0; i < 1000; i++) {
-        BTreeValue value;
-        Status s = btree_search(btree2, i, &value);
+        int64_t value;
+        Status s = test_search_int64(btree2, i, &value);
         TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
         TEST_ASSERT_EQUAL_INT(i * 1000, value);
     }
@@ -190,7 +256,7 @@ void test_persistence_cursor_traversal(void) {
                   49, 14, 34, 9, 44, 19, 26, 1, 39, 21};
 
     for (int i = 0; i < 50; i++) {
-        btree_insert(btree1, keys[i], keys[i] * 10);
+        test_insert_int64(btree1, keys[i], keys[i] * 10);
     }
 
     btree_close(btree1);
@@ -216,9 +282,9 @@ void test_persistence_cursor_traversal(void) {
     int expected_key = 0;
     while (!cursor_at_end(cursor)) {
         BTreeKey key;
-        BTreeValue value;
+        int64_t value;
         cursor_get_key(cursor, &key);
-        cursor_get_value(cursor, &value);
+        test_cursor_get_int64(cursor, &value);
 
         TEST_ASSERT_EQUAL_INT(expected_key, key);
         TEST_ASSERT_EQUAL_INT(expected_key * 10, value);
@@ -243,7 +309,7 @@ void test_persistence_multiple_reopens(void) {
     btree_init(pager1, &btree1);
 
     for (int i = 0; i < 10; i++) {
-        btree_insert(btree1, i, i);
+        test_insert_int64(btree1, i, i);
     }
 
     btree_close(btree1);
@@ -262,7 +328,7 @@ void test_persistence_multiple_reopens(void) {
     btree_open(pager2, root_num, &btree2);
 
     for (int i = 10; i < 20; i++) {
-        btree_insert(btree2, i, i);
+        test_insert_int64(btree2, i, i);
     }
 
     btree_close(btree2);
@@ -281,7 +347,7 @@ void test_persistence_multiple_reopens(void) {
     btree_open(pager3, root_num3, &btree3);
 
     for (int i = 20; i < 30; i++) {
-        btree_insert(btree3, i, i);
+        test_insert_int64(btree3, i, i);
     }
 
     btree_close(btree3);
@@ -300,8 +366,8 @@ void test_persistence_multiple_reopens(void) {
     btree_open(pager4, root_num4, &btree4);
 
     for (int i = 0; i < 30; i++) {
-        BTreeValue value;
-        Status s = btree_search(btree4, i, &value);
+        int64_t value;
+        Status s = test_search_int64(btree4, i, &value);
         TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
         TEST_ASSERT_EQUAL_INT(i, value);
     }
@@ -319,7 +385,7 @@ void test_persistence_updates(void) {
     btree_init(pager1, &btree1);
 
     for (int i = 0; i < 20; i++) {
-        btree_insert(btree1, i, i * 10);
+        test_insert_int64(btree1, i, i * 10);
     }
 
     btree_close(btree1);
@@ -338,7 +404,8 @@ void test_persistence_updates(void) {
     btree_open(pager2, root_num, &btree2);
 
     for (int i = 0; i < 20; i++) {
-        btree_insert(btree2, i, i * 100);  /* Update with new value */
+        Status s = test_insert_int64(btree2, i, i * 100);  /* Try to update */
+        TEST_ASSERT_EQUAL_INT(STATUS_DUPLICATE_KEY, s);  /* Updates rejected in Phase 2 */
     }
 
     btree_close(btree2);
@@ -357,10 +424,10 @@ void test_persistence_updates(void) {
     btree_open(pager3, root_num3, &btree3);
 
     for (int i = 0; i < 20; i++) {
-        BTreeValue value;
-        Status s = btree_search(btree3, i, &value);
+        int64_t value;
+        Status s = test_search_int64(btree3, i, &value);
         TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
-        TEST_ASSERT_EQUAL_INT(i * 100, value);  /* Updated value */
+        TEST_ASSERT_EQUAL_INT(i * 10, value);  /* Original value (updates were rejected) */
     }
 
     btree_close(btree3);
@@ -376,7 +443,7 @@ void test_persistence_reverse_order(void) {
     btree_init(pager1, &btree1);
 
     for (int i = 99; i >= 0; i--) {
-        btree_insert(btree1, i, i * 5);
+        test_insert_int64(btree1, i, i * 5);
     }
 
     btree_close(btree1);
@@ -400,9 +467,9 @@ void test_persistence_reverse_order(void) {
     int expected = 0;
     while (!cursor_at_end(cursor)) {
         BTreeKey key;
-        BTreeValue value;
+        int64_t value;
         cursor_get_key(cursor, &key);
-        cursor_get_value(cursor, &value);
+        test_cursor_get_int64(cursor, &value);
 
         TEST_ASSERT_EQUAL_INT(expected, key);
         TEST_ASSERT_EQUAL_INT(expected * 5, value);
@@ -428,7 +495,7 @@ void test_persistence_with_buffer_flush(void) {
 
     /* Insert 200 keys */
     for (int i = 0; i < 200; i++) {
-        btree_insert(btree1, i, i * 7);
+        test_insert_int64(btree1, i, i * 7);
     }
 
     /* Buffer pool flush happens automatically on btree_close/pager_close */
@@ -448,8 +515,8 @@ void test_persistence_with_buffer_flush(void) {
     btree_open(pager2, root_num, &btree2);
 
     for (int i = 0; i < 200; i++) {
-        BTreeValue value;
-        Status s = btree_search(btree2, i, &value);
+        int64_t value;
+        Status s = test_search_int64(btree2, i, &value);
         TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
         TEST_ASSERT_EQUAL_INT(i * 7, value);
     }
@@ -483,8 +550,8 @@ void test_persistence_empty_tree(void) {
     BTree* btree2 = NULL;
     btree_open(pager2, root_num, &btree2);
 
-    BTreeValue value;
-    Status s = btree_search(btree2, 0, &value);
+    int64_t value;
+    Status s = test_search_int64(btree2, 0, &value);
     TEST_ASSERT_EQUAL_INT(STATUS_NOT_FOUND, s);
 
     /* Cursor on empty tree */
@@ -507,7 +574,7 @@ void test_persistence_file_size_check(void) {
 
     /* Insert 500 keys */
     for (int i = 0; i < 500; i++) {
-        btree_insert(btree1, i, i);
+        test_insert_int64(btree1, i, i);
     }
 
     page_num_t page_count1 = pager_get_page_count(pager1);
@@ -532,8 +599,8 @@ void test_persistence_file_size_check(void) {
 
     /* Verify all data */
     for (int i = 0; i < 500; i++) {
-        BTreeValue value;
-        Status s = btree_search(btree2, i, &value);
+        int64_t value;
+        Status s = test_search_int64(btree2, i, &value);
         TEST_ASSERT_EQUAL_INT(STATUS_SUCCESS, s);
     }
 
