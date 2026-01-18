@@ -805,6 +805,9 @@ ExecuteResult* execute_delete(Executor* executor, DeleteNode* node) {
         if (delete_status == STATUS_SUCCESS) {
             rows_deleted++;
         }
+
+        // Update catalog's root page in case of structural changes
+        entry->root_page = btree.root_page_num;
     }
 
     free(keys_to_delete);
