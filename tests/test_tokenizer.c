@@ -569,6 +569,62 @@ void test_tokenize_korean_create_table(void) {
 }
 
 /* ============================================================
+ * Test Cases: P3.1 - WHERE Keywords and Korean Logical Operators
+ * ============================================================ */
+
+void test_tokenize_korean_logical_operators(void) {
+    const char* input = "그리고 또는";
+    Tokenizer* tokenizer = NULL;
+    Status status = tokenizer_init(input, &tokenizer);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    Token* token = tokenizer_next_token(tokenizer);
+    TEST_ASSERT_NOT_NULL(token);
+    TEST_ASSERT_EQUAL(TOKEN_그리고, token->type);
+    token_free(token);
+
+    token = tokenizer_next_token(tokenizer);
+    TEST_ASSERT_NOT_NULL(token);
+    TEST_ASSERT_EQUAL(TOKEN_또는, token->type);
+    token_free(token);
+
+    token = tokenizer_next_token(tokenizer);
+    TEST_ASSERT_EQUAL(TOKEN_EOF, token->type);
+    token_free(token);
+
+    tokenizer_free(tokenizer);
+}
+
+void test_tokenize_where_with_korean_logical_ops(void) {
+    // Test pattern: "age > 20인 그리고 name = 'Alice'인"
+    const char* input = "age > 20 인 그리고 name = 'Alice' 인";
+    Tokenizer* tokenizer = NULL;
+    tokenizer_init(input, &tokenizer);
+
+    TokenType expected[] = {
+        TOKEN_IDENTIFIER,        // age
+        TOKEN_GT,                // >
+        TOKEN_INTEGER_LITERAL,   // 20
+        TOKEN_인,                // 인 (WHERE marker)
+        TOKEN_그리고,            // 그리고 (AND)
+        TOKEN_IDENTIFIER,        // name
+        TOKEN_EQUALS,            // =
+        TOKEN_STRING_LITERAL,    // 'Alice'
+        TOKEN_인,                // 인
+        TOKEN_EOF
+    };
+
+    for (int i = 0; i < 10; i++) {
+        Token* token = tokenizer_next_token(tokenizer);
+        TEST_ASSERT_NOT_NULL(token);
+        TEST_ASSERT_EQUAL(expected[i], token->type);
+        token_free(token);
+    }
+
+    tokenizer_free(tokenizer);
+}
+
+/* ============================================================
  * Test Cases: Edge Cases
  * ============================================================ */
 
@@ -677,6 +733,10 @@ int main(void) {
     RUN_TEST(test_tokenize_korean_insert_statement);
     RUN_TEST(test_tokenize_english_create_table);
     RUN_TEST(test_tokenize_korean_create_table);
+
+    /* P3.1: WHERE Keywords and Korean Logical Operators */
+    RUN_TEST(test_tokenize_korean_logical_operators);
+    RUN_TEST(test_tokenize_where_with_korean_logical_ops);
 
     /* Edge Cases */
     RUN_TEST(test_tokenize_empty_input);

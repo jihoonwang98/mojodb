@@ -44,6 +44,8 @@ typedef enum {
     TOKEN_SET,                 // SET
     TOKEN_AND,                 // AND
     TOKEN_OR,                  // OR
+    TOKEN_그리고,              // AND (Korean)
+    TOKEN_또는,                // OR (Korean)
 
     /* Korean verbs (동사) */
     TOKEN_조회,                // SELECT

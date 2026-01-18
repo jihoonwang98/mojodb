@@ -32,6 +32,10 @@ static const KeywordMapping KEYWORDS[] = {
     {"AND",     TOKEN_AND},
     {"OR",      TOKEN_OR},
 
+    /* Korean logical operators */
+    {"그리고",  TOKEN_그리고},
+    {"또는",    TOKEN_또는},
+
     /* English data types */
     {"INTEGER", TOKEN_TYPE_INTEGER},
     {"TEXT",    TOKEN_TYPE_TEXT},
@@ -553,6 +557,8 @@ const char* token_type_name(TokenType type) {
         case TOKEN_SET: return "SET";
         case TOKEN_AND: return "AND";
         case TOKEN_OR: return "OR";
+        case TOKEN_그리고: return "그리고";
+        case TOKEN_또는: return "또는";
 
         case TOKEN_조회: return "조회";
         case TOKEN_삽입: return "삽입";
