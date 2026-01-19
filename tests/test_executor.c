@@ -681,7 +681,11 @@ void test_execute_update_simple(void) {
     update_node.table_name = "inventory";
     update_node.column_name = "quantity";
     update_node.new_value = value_create_integer(20);
-    update_node.where = where_clause_create("id", TOKEN_EQUALS, value_create_integer(1));
+    update_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
 
     ExecuteResult* update_result = executor_execute(executor, (ASTNode*)&update_node);
 
@@ -690,7 +694,7 @@ void test_execute_update_simple(void) {
     TEST_ASSERT_EQUAL(1, update_result->rows_affected);
 
     value_free(update_node.new_value);
-    where_clause_free(update_node.where);
+    ast_free(update_node.where);
     execute_result_free(update_result);
 
     // Verify update with SELECT
@@ -853,7 +857,11 @@ void test_execute_delete_simple(void) {
     DeleteNode delete_node;
     delete_node.type = AST_DELETE;
     delete_node.table_name = "logs";
-    delete_node.where = where_clause_create("id", TOKEN_EQUALS, value_create_integer(1));
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
 
     ExecuteResult* delete_result = executor_execute(executor, (ASTNode*)&delete_node);
 
@@ -861,7 +869,7 @@ void test_execute_delete_simple(void) {
     TEST_ASSERT_EQUAL(STATUS_SUCCESS, delete_result->status);
     TEST_ASSERT_EQUAL(1, delete_result->rows_affected);
 
-    where_clause_free(delete_node.where);
+    ast_free(delete_node.where);
     execute_result_free(delete_result);
 
     // Verify deletion with SELECT
@@ -957,6 +965,866 @@ void test_execute_delete_all_rows(void) {
 }
 
 /* ============================================================
+ * WHERE Clause Evaluator Tests
+ * ============================================================ */
+
+/* Helper function to create test table with users */
+static void create_users_table_with_data(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "users";
+    create_node.column_count = 3;
+    create_node.columns = malloc(3 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "name";
+    create_node.columns[1].type = TYPE_TEXT;
+    create_node.columns[1].is_primary_key = false;
+    create_node.columns[2].column_name = "age";
+    create_node.columns[2].type = TYPE_INTEGER;
+    create_node.columns[2].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert test data: (1, "Alice", 25), (2, "Bob", 30), (3, "Charlie", 20)
+    for (int i = 1; i <= 3; i++) {
+        InsertNode insert_node;
+        insert_node.type = AST_INSERT;
+        insert_node.table_name = "users";
+        insert_node.columns = NULL;
+        insert_node.column_count = 0;
+        insert_node.value_count = 3;
+        insert_node.values = malloc(3 * sizeof(Value*));
+        insert_node.values[0] = value_create_integer(i);
+
+        if (i == 1) {
+            insert_node.values[1] = value_create_text("Alice");
+            insert_node.values[2] = value_create_integer(25);
+        } else if (i == 2) {
+            insert_node.values[1] = value_create_text("Bob");
+            insert_node.values[2] = value_create_integer(30);
+        } else {
+            insert_node.values[1] = value_create_text("Charlie");
+            insert_node.values[2] = value_create_integer(20);
+        }
+
+        ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+        execute_result_free(insert_result);
+        value_free(insert_node.values[0]);
+        value_free(insert_node.values[1]);
+        value_free(insert_node.values[2]);
+        free(insert_node.values);
+    }
+}
+
+/* 1.1 Comparison Operators - INTEGER Tests */
+
+void test_where_equals_integer(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age = 25
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(1, result->result_set->row_count);
+    TEST_ASSERT_EQUAL(1, result->result_set->rows[0][0]->data.integer_value);  // id = 1 (Alice)
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_not_equals_integer(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age != 25
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_NE,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Bob and Charlie
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_greater_than(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age > 25
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->result_set->row_count);  // Bob (30)
+    TEST_ASSERT_EQUAL(2, result->result_set->rows[0][0]->data.integer_value);
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_less_than(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age < 25
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_LT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->result_set->row_count);  // Charlie (20)
+    TEST_ASSERT_EQUAL(3, result->result_set->rows[0][0]->data.integer_value);
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_greater_equal(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age >= 25
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GE,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Alice (25) and Bob (30)
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_less_equal(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age <= 25
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_LE,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Alice (25) and Charlie (20)
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+/* 1.2 Comparison Operators - TEXT Tests */
+
+void test_where_equals_text(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE name = 'Alice'
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("Alice"))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->result_set->row_count);
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[0][1]->data.text_value);
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_not_equals_text(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE name != 'Alice'
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_NE,
+        (ASTNode*)literal_node_create(value_create_text("Alice"))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Bob and Charlie
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_greater_than_text(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE name > 'Bob' (lexicographic)
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_text("Bob"))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->result_set->row_count);  // Charlie
+    TEST_ASSERT_EQUAL_STRING("Charlie", result->result_set->rows[0][1]->data.text_value);
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_less_than_text(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE name < 'Bob' (lexicographic)
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_LT,
+        (ASTNode*)literal_node_create(value_create_text("Bob"))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->result_set->row_count);  // Alice
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[0][1]->data.text_value);
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_greater_equal_text(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE name >= 'Bob' (lexicographic)
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_GE,
+        (ASTNode*)literal_node_create(value_create_text("Bob"))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Bob and Charlie
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_less_equal_text(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE name <= 'Bob' (lexicographic)
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_LE,
+        (ASTNode*)literal_node_create(value_create_text("Bob"))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Alice and Bob
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+/* 1.3 Logical Operators Tests */
+
+void test_where_and_condition(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age >= 25 AND name = 'Alice'
+    ASTNode* left_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GE,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* right_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("Alice"))
+    );
+
+    ASTNode* where = (ASTNode*)logical_op_node_create(left_cond, TOKEN_AND, right_cond);
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->result_set->row_count);  // Only Alice
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[0][1]->data.text_value);
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_or_condition(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age < 25 OR age > 25
+    ASTNode* left_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_LT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* right_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* where = (ASTNode*)logical_op_node_create(left_cond, TOKEN_OR, right_cond);
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Bob (30) and Charlie (20)
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_korean_그리고(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age >= 25 그리고 name = 'Alice'
+    ASTNode* left_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GE,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* right_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("Alice"))
+    );
+
+    ASTNode* where = (ASTNode*)logical_op_node_create(left_cond, TOKEN_그리고, right_cond);
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->result_set->row_count);  // Only Alice
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[0][1]->data.text_value);
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_korean_또는(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age < 25 또는 age > 25
+    ASTNode* left_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_LT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* right_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* where = (ASTNode*)logical_op_node_create(left_cond, TOKEN_또는, right_cond);
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Bob (30) and Charlie (20)
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+/* 1.4 Nested Expressions Tests */
+
+void test_where_and_or_precedence(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE (age = 25 OR age = 30) AND name != 'Charlie'
+    ASTNode* age_25 = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* age_30 = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(30))
+    );
+
+    ASTNode* age_or = (ASTNode*)logical_op_node_create(age_25, TOKEN_OR, age_30);
+
+    ASTNode* name_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_NE,
+        (ASTNode*)literal_node_create(value_create_text("Charlie"))
+    );
+
+    ASTNode* where = (ASTNode*)logical_op_node_create(age_or, TOKEN_AND, name_cond);
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Alice and Bob
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_complex_nested(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE (age < 25 AND name = 'Charlie') OR (age > 25 AND name = 'Bob')
+    ASTNode* left_age = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_LT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* left_name = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("Charlie"))
+    );
+
+    ASTNode* left_and = (ASTNode*)logical_op_node_create(left_age, TOKEN_AND, left_name);
+
+    ASTNode* right_age = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* right_name = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("Bob"))
+    );
+
+    ASTNode* right_and = (ASTNode*)logical_op_node_create(right_age, TOKEN_AND, right_name);
+
+    ASTNode* where = (ASTNode*)logical_op_node_create(left_and, TOKEN_OR, right_and);
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Charlie and Bob
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_multiple_ands(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age >= 20 AND age <= 30 AND name != 'Bob'
+    ASTNode* cond1 = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GE,
+        (ASTNode*)literal_node_create(value_create_integer(20))
+    );
+
+    ASTNode* cond2 = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_LE,
+        (ASTNode*)literal_node_create(value_create_integer(30))
+    );
+
+    ASTNode* and1 = (ASTNode*)logical_op_node_create(cond1, TOKEN_AND, cond2);
+
+    ASTNode* cond3 = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_NE,
+        (ASTNode*)literal_node_create(value_create_text("Bob"))
+    );
+
+    ASTNode* where = (ASTNode*)logical_op_node_create(and1, TOKEN_AND, cond3);
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Alice and Charlie
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+/* 1.5 Error Cases Tests */
+
+void test_where_column_not_found(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE invalid_column = 10
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("invalid_column"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(10))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(0, result->result_set->row_count);  // No matches (column not found = false)
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_type_mismatch(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age = 'text' (type mismatch)
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("text"))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(0, result->result_set->row_count);  // No matches (type mismatch = false)
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_where_null_where_clause(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users (no WHERE clause)
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(3, result->result_set->row_count);  // All rows match
+
+    execute_result_free(result);
+}
+
+/* 1.6 Integration Tests */
+
+void test_select_with_where_filter(void) {
+    create_users_table_with_data();
+
+    // SELECT name FROM users WHERE age > 20
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(20))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.column_count = 1;
+    select_node.columns = malloc(1 * sizeof(char*));
+    select_node.columns[0] = "name";
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);
+    TEST_ASSERT_EQUAL(1, result->result_set->column_count);
+    TEST_ASSERT_EQUAL_STRING("name", result->result_set->column_names[0]);
+
+    ast_free(where);
+    free(select_node.columns);
+    execute_result_free(result);
+}
+
+void test_update_with_complex_where(void) {
+    create_users_table_with_data();
+
+    // UPDATE users SET age = 35 WHERE age >= 25 AND name = 'Bob'
+    ASTNode* age_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GE,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* name_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("Bob"))
+    );
+
+    ASTNode* where = (ASTNode*)logical_op_node_create(age_cond, TOKEN_AND, name_cond);
+
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "users";
+    update_node.column_name = "age";
+    update_node.new_value = value_create_integer(35);
+    update_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->rows_affected);  // Only Bob updated
+
+    value_free(update_node.new_value);
+    ast_free(where);
+    execute_result_free(result);
+
+    // Verify with SELECT
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("Bob"))
+    );
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(35, select_result->result_set->rows[0][2]->data.integer_value);
+
+    ast_free(select_node.where);
+    execute_result_free(select_result);
+}
+
+void test_delete_with_complex_where(void) {
+    create_users_table_with_data();
+
+    // DELETE FROM users WHERE age < 25 OR age > 25
+    ASTNode* left_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_LT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* right_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* where = (ASTNode*)logical_op_node_create(left_cond, TOKEN_OR, right_cond);
+
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "users";
+    delete_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->rows_affected);  // Bob and Charlie deleted
+
+    ast_free(where);
+    execute_result_free(result);
+
+    // Verify with SELECT
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(1, select_result->result_set->row_count);  // Only Alice remains
+    TEST_ASSERT_EQUAL_STRING("Alice", select_result->result_set->rows[0][1]->data.text_value);
+
+    execute_result_free(select_result);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -1009,6 +1877,43 @@ int main(void) {
     RUN_TEST(test_execute_delete_simple);
     RUN_TEST(test_execute_delete_table_not_found);
     RUN_TEST(test_execute_delete_all_rows);
+
+    /* WHERE Clause Evaluator Tests - Comparison Operators (INTEGER) */
+    RUN_TEST(test_where_equals_integer);
+    RUN_TEST(test_where_not_equals_integer);
+    RUN_TEST(test_where_greater_than);
+    RUN_TEST(test_where_less_than);
+    RUN_TEST(test_where_greater_equal);
+    RUN_TEST(test_where_less_equal);
+
+    /* WHERE Clause Evaluator Tests - Comparison Operators (TEXT) */
+    RUN_TEST(test_where_equals_text);
+    RUN_TEST(test_where_not_equals_text);
+    RUN_TEST(test_where_greater_than_text);
+    RUN_TEST(test_where_less_than_text);
+    RUN_TEST(test_where_greater_equal_text);
+    RUN_TEST(test_where_less_equal_text);
+
+    /* WHERE Clause Evaluator Tests - Logical Operators */
+    RUN_TEST(test_where_and_condition);
+    RUN_TEST(test_where_or_condition);
+    RUN_TEST(test_where_korean_그리고);
+    RUN_TEST(test_where_korean_또는);
+
+    /* WHERE Clause Evaluator Tests - Nested Expressions */
+    RUN_TEST(test_where_and_or_precedence);
+    RUN_TEST(test_where_complex_nested);
+    RUN_TEST(test_where_multiple_ands);
+
+    /* WHERE Clause Evaluator Tests - Error Cases */
+    RUN_TEST(test_where_column_not_found);
+    RUN_TEST(test_where_type_mismatch);
+    RUN_TEST(test_where_null_where_clause);
+
+    /* WHERE Clause Evaluator Tests - Integration */
+    RUN_TEST(test_select_with_where_filter);
+    RUN_TEST(test_update_with_complex_where);
+    RUN_TEST(test_delete_with_complex_where);
 
     return UNITY_END();
 }
