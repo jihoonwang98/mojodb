@@ -115,6 +115,105 @@ void where_clause_free(WhereClause* where) {
 }
 
 /* ============================================================
+ * WHERE Expression Node Functions
+ * ============================================================ */
+
+IdentifierNode* identifier_node_create(const char* name) {
+    // NULL check
+    if (!name) return NULL;
+
+    // Allocate node
+    IdentifierNode* node = malloc(sizeof(IdentifierNode));
+    if (!node) return NULL;
+
+    // Set type
+    node->type = AST_IDENTIFIER;
+
+    // Copy string
+    node->name = strdup(name);
+    if (!node->name) {
+        free(node);
+        return NULL;
+    }
+
+    return node;
+}
+
+LiteralNode* literal_node_create(Value* value) {
+    // NULL check
+    if (!value) return NULL;
+
+    // Allocate node
+    LiteralNode* node = malloc(sizeof(LiteralNode));
+    if (!node) {
+        value_free(value);  // Clean up on error
+        return NULL;
+    }
+
+    // Set type
+    node->type = AST_LITERAL;
+
+    // Transfer ownership
+    node->value = value;
+
+    return node;
+}
+
+ConditionNode* condition_node_create(ASTNode* left_operand,
+                                      TokenType operator,
+                                      ASTNode* right_operand) {
+    // NULL checks
+    if (!left_operand || !right_operand) {
+        if (left_operand) ast_free(left_operand);
+        if (right_operand) ast_free(right_operand);
+        return NULL;
+    }
+
+    // Allocate node
+    ConditionNode* node = malloc(sizeof(ConditionNode));
+    if (!node) {
+        ast_free(left_operand);
+        ast_free(right_operand);
+        return NULL;
+    }
+
+    // Set fields
+    node->type = AST_CONDITION;
+    node->left_operand = left_operand;
+    node->operator = operator;
+    node->right_operand = right_operand;
+
+    return node;
+}
+
+LogicalOpNode* logical_op_node_create(ASTNode* left_condition,
+                                       TokenType operator,
+                                       ASTNode* right_condition) {
+    // NULL checks
+    if (!left_condition || !right_condition) {
+        if (left_condition) ast_free(left_condition);
+        if (right_condition) ast_free(right_condition);
+        return NULL;
+    }
+
+    // Allocate node
+    LogicalOpNode* node = malloc(sizeof(LogicalOpNode));
+    if (!node) {
+        ast_free(left_condition);
+        ast_free(right_condition);
+        return NULL;
+    }
+
+    // Set fields
+    node->type = AST_LOGICAL_OP;
+    node->left_condition = left_condition;
+    node->operator = operator;
+    node->right_condition = right_condition;
+
+    return node;
+}
+
+/* ============================================================
  * CreateTableNode Functions
  * ============================================================ */
 
@@ -217,7 +316,7 @@ InsertNode* insert_node_create(const char* table_name,
 SelectNode* select_node_create(char** columns,
                                 size_t column_count,
                                 const char* table_name,
-                                WhereClause* where) {
+                                ASTNode* where) {
     if (!table_name) return NULL;
 
     SelectNode* node = malloc(sizeof(SelectNode));
@@ -229,7 +328,7 @@ SelectNode* select_node_create(char** columns,
             }
             free(columns);
         }
-        where_clause_free(where);
+        ast_free(where);
         return NULL;
     }
 
@@ -244,7 +343,7 @@ SelectNode* select_node_create(char** columns,
             }
             free(columns);
         }
-        where_clause_free(where);
+        ast_free(where);
         return NULL;
     }
 
@@ -283,13 +382,13 @@ DropTableNode* drop_table_node_create(const char* table_name) {
 UpdateNode* update_node_create(const char* table_name,
                                 const char* column_name,
                                 Value* new_value,
-                                WhereClause* where) {
+                                ASTNode* where) {
     if (!table_name || !column_name || !new_value) return NULL;
 
     UpdateNode* node = malloc(sizeof(UpdateNode));
     if (!node) {
         value_free(new_value);
-        where_clause_free(where);
+        ast_free(where);
         return NULL;
     }
 
@@ -299,7 +398,7 @@ UpdateNode* update_node_create(const char* table_name,
     if (!node->table_name) {
         free(node);
         value_free(new_value);
-        where_clause_free(where);
+        ast_free(where);
         return NULL;
     }
 
@@ -308,7 +407,7 @@ UpdateNode* update_node_create(const char* table_name,
         free(node->table_name);
         free(node);
         value_free(new_value);
-        where_clause_free(where);
+        ast_free(where);
         return NULL;
     }
 
@@ -323,12 +422,12 @@ UpdateNode* update_node_create(const char* table_name,
  * ============================================================ */
 
 DeleteNode* delete_node_create(const char* table_name,
-                                WhereClause* where) {
+                                ASTNode* where) {
     if (!table_name) return NULL;
 
     DeleteNode* node = malloc(sizeof(DeleteNode));
     if (!node) {
-        where_clause_free(where);
+        ast_free(where);
         return NULL;
     }
 
@@ -337,7 +436,7 @@ DeleteNode* delete_node_create(const char* table_name,
     node->table_name = strdup(table_name);
     if (!node->table_name) {
         free(node);
-        where_clause_free(where);
+        ast_free(where);
         return NULL;
     }
 
@@ -404,7 +503,7 @@ void ast_free(ASTNode* node) {
                 free(sel->columns);
             }
             if (sel->where) {
-                where_clause_free(sel->where);
+                ast_free(sel->where);
             }
             free(sel);
             break;
@@ -431,7 +530,7 @@ void ast_free(ASTNode* node) {
                 value_free(upd->new_value);
             }
             if (upd->where) {
-                where_clause_free(upd->where);
+                ast_free(upd->where);
             }
             free(upd);
             break;
@@ -443,9 +542,39 @@ void ast_free(ASTNode* node) {
                 free(del->table_name);
             }
             if (del->where) {
-                where_clause_free(del->where);
+                ast_free(del->where);
             }
             free(del);
+            break;
+        }
+
+        case AST_IDENTIFIER: {
+            IdentifierNode* id = (IdentifierNode*)node;
+            if (id->name) free(id->name);
+            free(id);
+            break;
+        }
+
+        case AST_LITERAL: {
+            LiteralNode* lit = (LiteralNode*)node;
+            if (lit->value) value_free(lit->value);
+            free(lit);
+            break;
+        }
+
+        case AST_CONDITION: {
+            ConditionNode* cond = (ConditionNode*)node;
+            if (cond->left_operand) ast_free(cond->left_operand);   // Recursive
+            if (cond->right_operand) ast_free(cond->right_operand); // Recursive
+            free(cond);
+            break;
+        }
+
+        case AST_LOGICAL_OP: {
+            LogicalOpNode* logical = (LogicalOpNode*)node;
+            if (logical->left_condition) ast_free(logical->left_condition);   // Recursive
+            if (logical->right_condition) ast_free(logical->right_condition); // Recursive
+            free(logical);
             break;
         }
 
@@ -464,6 +593,10 @@ const char* ast_node_type_name(ASTNodeType type) {
         case AST_DROP_TABLE: return "DROP_TABLE";
         case AST_UPDATE: return "UPDATE";
         case AST_DELETE: return "DELETE";
+        case AST_IDENTIFIER: return "IDENTIFIER";
+        case AST_LITERAL: return "LITERAL";
+        case AST_CONDITION: return "CONDITION";
+        case AST_LOGICAL_OP: return "LOGICAL_OP";
         default: return "UNKNOWN";
     }
 }

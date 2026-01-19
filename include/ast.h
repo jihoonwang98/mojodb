@@ -21,7 +21,13 @@ typedef enum {
     AST_SELECT,
     AST_DROP_TABLE,
     AST_UPDATE,
-    AST_DELETE
+    AST_DELETE,
+
+    /* WHERE clause expression nodes */
+    AST_IDENTIFIER,     // Column reference
+    AST_LITERAL,        // Literal value (integer/text)
+    AST_CONDITION,      // Binary comparison (left OP right)
+    AST_LOGICAL_OP      // Logical operation (AND/OR)
 } ASTNodeType;
 
 /* ============================================================
@@ -55,6 +61,66 @@ typedef struct {
     TokenType operator;        // TOKEN_EQUALS, TOKEN_GT, TOKEN_LT, etc.
     Value* value;              // Value to compare against
 } WhereClause;
+
+/* ============================================================
+ * WHERE Clause Expression Nodes
+ * ============================================================ */
+
+/**
+ * Identifier Node (for WHERE column references)
+ *
+ * Represents a column name in WHERE expressions.
+ * Example: "age" in "age > 20"
+ */
+typedef struct {
+    ASTNodeType type;          // Must be AST_IDENTIFIER
+    char* name;                // Column name (dynamically allocated)
+} IdentifierNode;
+
+/**
+ * Literal Node (for WHERE constant values)
+ *
+ * Represents a constant value in WHERE expressions.
+ * Example: 20 in "age > 20", 'Alice' in "name = 'Alice'"
+ */
+typedef struct {
+    ASTNodeType type;          // Must be AST_LITERAL
+    Value* value;              // Literal value (ownership transferred)
+} LiteralNode;
+
+/**
+ * Condition Node (for binary comparisons)
+ *
+ * Represents: <operand> <operator> <operand>
+ * Example: "age > 20", "name = 'Alice'"
+ *
+ * Operands can be:
+ * - AST_IDENTIFIER (column reference)
+ * - AST_LITERAL (constant value)
+ */
+typedef struct {
+    ASTNodeType type;          // Must be AST_CONDITION
+    union ASTNode* left_operand;   // Left operand (IDENTIFIER or LITERAL)
+    TokenType operator;        // Comparison operator (=, !=, <, >, <=, >=)
+    union ASTNode* right_operand;  // Right operand (IDENTIFIER or LITERAL)
+} ConditionNode;
+
+/**
+ * Logical Operator Node (for AND/OR)
+ *
+ * Represents: <condition> AND/OR <condition>
+ * Example: "age > 20 AND name = 'Alice'"
+ *
+ * Operands can be:
+ * - AST_CONDITION (simple comparison)
+ * - AST_LOGICAL_OP (nested logical expression)
+ */
+typedef struct {
+    ASTNodeType type;          // Must be AST_LOGICAL_OP
+    union ASTNode* left_condition;   // Left expression
+    TokenType operator;        // Logical operator (TOKEN_AND, TOKEN_OR, TOKEN_그리고, TOKEN_또는)
+    union ASTNode* right_condition;  // Right expression
+} LogicalOpNode;
 
 /* ============================================================
  * AST Node Structures
@@ -99,7 +165,7 @@ typedef struct {
     char** columns;            // Column names (NULL = *, all columns)
     size_t column_count;       // Number of columns (0 = all)
     char* table_name;          // Table name (dynamically allocated)
-    WhereClause* where;        // WHERE clause (NULL = no condition)
+    union ASTNode* where;      // WHERE expression (NULL = no condition)
 } SelectNode;
 
 /**
@@ -123,7 +189,7 @@ typedef struct {
     char* table_name;          // Table name (dynamically allocated)
     char* column_name;         // Column to update (dynamically allocated)
     Value* new_value;          // New value (ownership transferred)
-    WhereClause* where;        // WHERE clause (NULL = update all rows)
+    union ASTNode* where;      // WHERE expression (NULL = update all rows)
 } UpdateNode;
 
 /**
@@ -135,7 +201,7 @@ typedef struct {
 typedef struct {
     ASTNodeType type;          // Must be AST_DELETE
     char* table_name;          // Table name (dynamically allocated)
-    WhereClause* where;        // WHERE clause (NULL = delete all rows)
+    union ASTNode* where;      // WHERE expression (NULL = delete all rows)
 } DeleteNode;
 
 /**
@@ -143,14 +209,22 @@ typedef struct {
  *
  * This allows treating all AST nodes polymorphically.
  */
-typedef union {
+typedef union ASTNode {
     ASTNodeType type;          // First field in all nodes
+
+    /* Statement nodes */
     CreateTableNode create_table;
     InsertNode insert;
     SelectNode select;
     DropTableNode drop_table;
     UpdateNode update;
     DeleteNode delete_node;
+
+    /* WHERE expression nodes */
+    IdentifierNode identifier;
+    LiteralNode literal;
+    ConditionNode condition;
+    LogicalOpNode logical_op;
 } ASTNode;
 
 /* ============================================================
@@ -223,6 +297,50 @@ WhereClause* where_clause_create(const char* column_name, TokenType operator, Va
 void where_clause_free(WhereClause* where);
 
 /* ============================================================
+ * WHERE Expression Node Functions
+ * ============================================================ */
+
+/**
+ * Create an identifier node (column reference).
+ *
+ * @param name Column name (will be copied)
+ * @return Newly allocated IdentifierNode (caller must free with ast_free)
+ */
+IdentifierNode* identifier_node_create(const char* name);
+
+/**
+ * Create a literal node (constant value).
+ *
+ * @param value Value (ownership transferred)
+ * @return Newly allocated LiteralNode (caller must free with ast_free)
+ */
+LiteralNode* literal_node_create(Value* value);
+
+/**
+ * Create a condition node (binary comparison).
+ *
+ * @param left_operand Left operand (IDENTIFIER or LITERAL, ownership transferred)
+ * @param operator Comparison operator (TOKEN_EQUALS, TOKEN_GT, etc.)
+ * @param right_operand Right operand (IDENTIFIER or LITERAL, ownership transferred)
+ * @return Newly allocated ConditionNode (caller must free with ast_free)
+ */
+ConditionNode* condition_node_create(ASTNode* left_operand,
+                                      TokenType operator,
+                                      ASTNode* right_operand);
+
+/**
+ * Create a logical operator node (AND/OR).
+ *
+ * @param left_condition Left expression (CONDITION or LOGICAL_OP, ownership transferred)
+ * @param operator Logical operator (TOKEN_AND, TOKEN_OR, TOKEN_그리고, TOKEN_또는)
+ * @param right_condition Right expression (CONDITION or LOGICAL_OP, ownership transferred)
+ * @return Newly allocated LogicalOpNode (caller must free with ast_free)
+ */
+LogicalOpNode* logical_op_node_create(ASTNode* left_condition,
+                                       TokenType operator,
+                                       ASTNode* right_condition);
+
+/* ============================================================
  * CreateTableNode Functions
  * ============================================================ */
 
@@ -268,13 +386,13 @@ InsertNode* insert_node_create(const char* table_name,
  * @param columns Column names (NULL = *, will be copied)
  * @param column_count Number of columns (0 = all)
  * @param table_name Table name (will be copied)
- * @param where WHERE clause (NULL = no condition, ownership transferred)
+ * @param where WHERE expression (NULL = no condition, ownership transferred)
  * @return Newly allocated SelectNode (caller must free with ast_free)
  */
 SelectNode* select_node_create(char** columns,
                                 size_t column_count,
                                 const char* table_name,
-                                WhereClause* where);
+                                ASTNode* where);
 
 /* ============================================================
  * DropTableNode Functions
@@ -298,13 +416,13 @@ DropTableNode* drop_table_node_create(const char* table_name);
  * @param table_name Table name (will be copied)
  * @param column_name Column to update (will be copied)
  * @param new_value New value (ownership transferred)
- * @param where WHERE clause (NULL = update all rows, ownership transferred)
+ * @param where WHERE expression (NULL = update all rows, ownership transferred)
  * @return Newly allocated UpdateNode (caller must free with ast_free)
  */
 UpdateNode* update_node_create(const char* table_name,
                                 const char* column_name,
                                 Value* new_value,
-                                WhereClause* where);
+                                ASTNode* where);
 
 /* ============================================================
  * DeleteNode Functions
@@ -314,11 +432,11 @@ UpdateNode* update_node_create(const char* table_name,
  * Create a DELETE AST node.
  *
  * @param table_name Table name (will be copied)
- * @param where WHERE clause (NULL = delete all rows, ownership transferred)
+ * @param where WHERE expression (NULL = delete all rows, ownership transferred)
  * @return Newly allocated DeleteNode (caller must free with ast_free)
  */
 DeleteNode* delete_node_create(const char* table_name,
-                                WhereClause* where);
+                                ASTNode* where);
 
 /* ============================================================
  * Generic AST Functions

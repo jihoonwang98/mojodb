@@ -233,14 +233,17 @@ void test_select_node_specific_columns(void) {
 }
 
 void test_select_node_with_where(void) {
-    Value* val = value_create_integer(20);
-    WhereClause* where = where_clause_create("age", TOKEN_GT, val);
+    // Build WHERE clause: age > 20
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(20))
+    );
 
     SelectNode* node = select_node_create(NULL, 0, "users", where);
     TEST_ASSERT_NOT_NULL(node);
     TEST_ASSERT_NOT_NULL(node->where);
-    TEST_ASSERT_EQUAL_STRING("age", node->where->column_name);
-    TEST_ASSERT_EQUAL(TOKEN_GT, node->where->operator);
+    TEST_ASSERT_EQUAL(AST_CONDITION, node->where->type);
 
     ast_free((ASTNode*)node);
 }
@@ -285,8 +288,12 @@ void test_complex_ast_tree(void) {
     columns[1] = strdup("name");
     columns[2] = strdup("age");
 
-    Value* val = value_create_integer(25);
-    WhereClause* where = where_clause_create("age", TOKEN_GE, val);
+    // Build WHERE clause: age >= 25
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GE,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
 
     SelectNode* node = select_node_create(columns, 3, "users", where);
 
@@ -297,6 +304,217 @@ void test_complex_ast_tree(void) {
 
     // Free everything - should not leak
     ast_free((ASTNode*)node);
+}
+
+/* ============================================================
+ * Test Cases: P3.2 - WHERE Expression Nodes
+ * ============================================================ */
+
+void test_identifier_node_create(void) {
+    IdentifierNode* node = identifier_node_create("age");
+
+    TEST_ASSERT_NOT_NULL(node);
+    TEST_ASSERT_EQUAL(AST_IDENTIFIER, node->type);
+    TEST_ASSERT_EQUAL_STRING("age", node->name);
+
+    ast_free((ASTNode*)node);
+}
+
+void test_literal_node_create_integer(void) {
+    Value* val = value_create_integer(20);
+    LiteralNode* node = literal_node_create(val);
+
+    TEST_ASSERT_NOT_NULL(node);
+    TEST_ASSERT_EQUAL(AST_LITERAL, node->type);
+    TEST_ASSERT_NOT_NULL(node->value);
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, node->value->type);
+    TEST_ASSERT_EQUAL(20, node->value->data.integer_value);
+
+    ast_free((ASTNode*)node);
+}
+
+void test_literal_node_create_text(void) {
+    Value* val = value_create_text("Alice");
+    LiteralNode* node = literal_node_create(val);
+
+    TEST_ASSERT_NOT_NULL(node);
+    TEST_ASSERT_EQUAL(AST_LITERAL, node->type);
+    TEST_ASSERT_NOT_NULL(node->value);
+    TEST_ASSERT_EQUAL(TYPE_TEXT, node->value->type);
+    TEST_ASSERT_EQUAL_STRING("Alice", node->value->data.text_value);
+
+    ast_free((ASTNode*)node);
+}
+
+void test_condition_node_create_simple(void) {
+    // Build: age > 20
+    ASTNode* left = (ASTNode*)identifier_node_create("age");
+    ASTNode* right = (ASTNode*)literal_node_create(value_create_integer(20));
+    ConditionNode* node = condition_node_create(left, TOKEN_GT, right);
+
+    TEST_ASSERT_NOT_NULL(node);
+    TEST_ASSERT_EQUAL(AST_CONDITION, node->type);
+    TEST_ASSERT_EQUAL(TOKEN_GT, node->operator);
+    TEST_ASSERT_NOT_NULL(node->left_operand);
+    TEST_ASSERT_EQUAL(AST_IDENTIFIER, node->left_operand->type);
+    TEST_ASSERT_NOT_NULL(node->right_operand);
+    TEST_ASSERT_EQUAL(AST_LITERAL, node->right_operand->type);
+
+    ast_free((ASTNode*)node);
+}
+
+void test_logical_op_node_create_and(void) {
+    // Build: age > 20 AND name = 'Alice'
+
+    // Left condition: age > 20
+    ASTNode* left_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(20))
+    );
+
+    // Right condition: name = 'Alice'
+    ASTNode* right_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("Alice"))
+    );
+
+    // Combine with AND
+    LogicalOpNode* node = logical_op_node_create(left_cond, TOKEN_AND, right_cond);
+
+    TEST_ASSERT_NOT_NULL(node);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, node->type);
+    TEST_ASSERT_EQUAL(TOKEN_AND, node->operator);
+    TEST_ASSERT_NOT_NULL(node->left_condition);
+    TEST_ASSERT_EQUAL(AST_CONDITION, node->left_condition->type);
+    TEST_ASSERT_NOT_NULL(node->right_condition);
+    TEST_ASSERT_EQUAL(AST_CONDITION, node->right_condition->type);
+
+    ast_free((ASTNode*)node);
+}
+
+void test_logical_op_node_create_korean_operators(void) {
+    // Build: age > 20 그리고 name = 'Alice'
+
+    ASTNode* left_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(20))
+    );
+
+    ASTNode* right_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("Alice"))
+    );
+
+    // Use Korean AND operator
+    LogicalOpNode* node = logical_op_node_create(left_cond, TOKEN_그리고, right_cond);
+
+    TEST_ASSERT_NOT_NULL(node);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, node->type);
+    TEST_ASSERT_EQUAL(TOKEN_그리고, node->operator);
+
+    ast_free((ASTNode*)node);
+}
+
+void test_nested_logical_operators(void) {
+    // Build: (age > 20 AND name = 'Alice') OR status = 'active'
+
+    // Inner AND: age > 20 AND name = 'Alice'
+    ASTNode* inner_and = (ASTNode*)logical_op_node_create(
+        (ASTNode*)condition_node_create(
+            (ASTNode*)identifier_node_create("age"),
+            TOKEN_GT,
+            (ASTNode*)literal_node_create(value_create_integer(20))
+        ),
+        TOKEN_AND,
+        (ASTNode*)condition_node_create(
+            (ASTNode*)identifier_node_create("name"),
+            TOKEN_EQUALS,
+            (ASTNode*)literal_node_create(value_create_text("Alice"))
+        )
+    );
+
+    // Right condition: status = 'active'
+    ASTNode* right_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("status"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("active"))
+    );
+
+    // Outer OR
+    LogicalOpNode* node = logical_op_node_create(inner_and, TOKEN_OR, right_cond);
+
+    TEST_ASSERT_NOT_NULL(node);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, node->type);
+    TEST_ASSERT_EQUAL(TOKEN_OR, node->operator);
+    TEST_ASSERT_NOT_NULL(node->left_condition);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, node->left_condition->type);  // Nested AND
+    TEST_ASSERT_NOT_NULL(node->right_condition);
+    TEST_ASSERT_EQUAL(AST_CONDITION, node->right_condition->type);
+
+    ast_free((ASTNode*)node);
+}
+
+void test_all_comparison_operators(void) {
+    TokenType operators[] = {
+        TOKEN_EQUALS, TOKEN_NE, TOKEN_LT,
+        TOKEN_GT, TOKEN_LE, TOKEN_GE
+    };
+
+    for (int i = 0; i < 6; i++) {
+        ASTNode* left = (ASTNode*)identifier_node_create("col");
+        ASTNode* right = (ASTNode*)literal_node_create(value_create_integer(10));
+        ConditionNode* node = condition_node_create(left, operators[i], right);
+
+        TEST_ASSERT_NOT_NULL(node);
+        TEST_ASSERT_EQUAL(AST_CONDITION, node->type);
+        TEST_ASSERT_EQUAL(operators[i], node->operator);
+
+        ast_free((ASTNode*)node);
+    }
+}
+
+void test_where_expression_memory_management(void) {
+    // Complex expression to test recursive memory cleanup
+    // Build: ((a = 1 AND b = 2) OR c = 3) AND d = 4
+
+    ASTNode* a_eq_1 = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("a"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ASTNode* b_eq_2 = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("b"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(2))
+    );
+
+    ASTNode* a_and_b = (ASTNode*)logical_op_node_create(a_eq_1, TOKEN_AND, b_eq_2);
+
+    ASTNode* c_eq_3 = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("c"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(3))
+    );
+
+    ASTNode* left_or = (ASTNode*)logical_op_node_create(a_and_b, TOKEN_OR, c_eq_3);
+
+    ASTNode* d_eq_4 = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("d"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(4))
+    );
+
+    LogicalOpNode* root = logical_op_node_create(left_or, TOKEN_AND, d_eq_4);
+
+    TEST_ASSERT_NOT_NULL(root);
+
+    // Free entire tree - should not leak
+    ast_free((ASTNode*)root);
 }
 
 /* ============================================================
@@ -345,6 +563,17 @@ int main(void) {
     /* Memory Management Tests */
     RUN_TEST(test_ast_free_null);
     RUN_TEST(test_complex_ast_tree);
+
+    /* P3.2: WHERE Expression Nodes */
+    RUN_TEST(test_identifier_node_create);
+    RUN_TEST(test_literal_node_create_integer);
+    RUN_TEST(test_literal_node_create_text);
+    RUN_TEST(test_condition_node_create_simple);
+    RUN_TEST(test_logical_op_node_create_and);
+    RUN_TEST(test_logical_op_node_create_korean_operators);
+    RUN_TEST(test_nested_logical_operators);
+    RUN_TEST(test_all_comparison_operators);
+    RUN_TEST(test_where_expression_memory_management);
 
     return UNITY_END();
 }
