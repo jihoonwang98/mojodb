@@ -627,11 +627,23 @@ void test_parse_english_update_with_where(void) {
     TEST_ASSERT_NOT_NULL(update->new_value);
     TEST_ASSERT_EQUAL(TYPE_TEXT, update->new_value->type);
     TEST_ASSERT_EQUAL_STRING("Bob", update->new_value->data.text_value);
+
+    // WHERE clause is now an AST node (CONDITION)
     TEST_ASSERT_NOT_NULL(update->where);
-    TEST_ASSERT_EQUAL_STRING("id", update->where->column_name);
-    TEST_ASSERT_EQUAL(TOKEN_EQUALS, update->where->operator);
-    TEST_ASSERT_EQUAL(TYPE_INTEGER, update->where->value->type);
-    TEST_ASSERT_EQUAL(1, update->where->value->data.integer_value);
+    TEST_ASSERT_EQUAL(AST_CONDITION, update->where->type);
+    ConditionNode* cond = (ConditionNode*)update->where;
+    TEST_ASSERT_EQUAL(TOKEN_EQUALS, cond->operator);
+
+    // Left operand: IDENTIFIER "id"
+    TEST_ASSERT_EQUAL(AST_IDENTIFIER, cond->left_operand->type);
+    IdentifierNode* id_node = (IdentifierNode*)cond->left_operand;
+    TEST_ASSERT_EQUAL_STRING("id", id_node->name);
+
+    // Right operand: LITERAL 1
+    TEST_ASSERT_EQUAL(AST_LITERAL, cond->right_operand->type);
+    LiteralNode* lit_node = (LiteralNode*)cond->right_operand;
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, lit_node->value->type);
+    TEST_ASSERT_EQUAL(1, lit_node->value->data.integer_value);
 
     ast_free(ast);
     parser_free(parser);
@@ -671,11 +683,23 @@ void test_parse_english_delete_with_where(void) {
 
     DeleteNode* del = (DeleteNode*)ast;
     TEST_ASSERT_EQUAL_STRING("users", del->table_name);
+
+    // WHERE clause is now an AST node (CONDITION)
     TEST_ASSERT_NOT_NULL(del->where);
-    TEST_ASSERT_EQUAL_STRING("id", del->where->column_name);
-    TEST_ASSERT_EQUAL(TOKEN_EQUALS, del->where->operator);
-    TEST_ASSERT_EQUAL(TYPE_INTEGER, del->where->value->type);
-    TEST_ASSERT_EQUAL(1, del->where->value->data.integer_value);
+    TEST_ASSERT_EQUAL(AST_CONDITION, del->where->type);
+    ConditionNode* cond = (ConditionNode*)del->where;
+    TEST_ASSERT_EQUAL(TOKEN_EQUALS, cond->operator);
+
+    // Left operand: IDENTIFIER "id"
+    TEST_ASSERT_EQUAL(AST_IDENTIFIER, cond->left_operand->type);
+    IdentifierNode* id_node = (IdentifierNode*)cond->left_operand;
+    TEST_ASSERT_EQUAL_STRING("id", id_node->name);
+
+    // Right operand: LITERAL 1
+    TEST_ASSERT_EQUAL(AST_LITERAL, cond->right_operand->type);
+    LiteralNode* lit_node = (LiteralNode*)cond->right_operand;
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, lit_node->value->type);
+    TEST_ASSERT_EQUAL(1, lit_node->value->data.integer_value);
 
     ast_free(ast);
     parser_free(parser);
@@ -715,10 +739,22 @@ void test_parse_korean_update_with_것(void) {
     TEST_ASSERT_NOT_NULL(update->new_value);
     TEST_ASSERT_EQUAL(TYPE_TEXT, update->new_value->type);
     TEST_ASSERT_EQUAL_STRING("Bob", update->new_value->data.text_value);
+
+    // WHERE clause is now an AST node (CONDITION)
     TEST_ASSERT_NOT_NULL(update->where);
-    TEST_ASSERT_EQUAL_STRING("id", update->where->column_name);
-    TEST_ASSERT_EQUAL(TYPE_INTEGER, update->where->value->type);
-    TEST_ASSERT_EQUAL(1, update->where->value->data.integer_value);
+    TEST_ASSERT_EQUAL(AST_CONDITION, update->where->type);
+    ConditionNode* cond = (ConditionNode*)update->where;
+
+    // Left operand: IDENTIFIER "id"
+    TEST_ASSERT_EQUAL(AST_IDENTIFIER, cond->left_operand->type);
+    IdentifierNode* id_node = (IdentifierNode*)cond->left_operand;
+    TEST_ASSERT_EQUAL_STRING("id", id_node->name);
+
+    // Right operand: LITERAL 1
+    TEST_ASSERT_EQUAL(AST_LITERAL, cond->right_operand->type);
+    LiteralNode* lit_node = (LiteralNode*)cond->right_operand;
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, lit_node->value->type);
+    TEST_ASSERT_EQUAL(1, lit_node->value->data.integer_value);
 
     ast_free(ast);
     parser_free(parser);
@@ -776,10 +812,22 @@ void test_parse_korean_delete_with_것(void) {
 
     DeleteNode* del = (DeleteNode*)ast;
     TEST_ASSERT_EQUAL_STRING("users", del->table_name);
+
+    // WHERE clause is now an AST node (CONDITION)
     TEST_ASSERT_NOT_NULL(del->where);
-    TEST_ASSERT_EQUAL_STRING("id", del->where->column_name);
-    TEST_ASSERT_EQUAL(TYPE_INTEGER, del->where->value->type);
-    TEST_ASSERT_EQUAL(1, del->where->value->data.integer_value);
+    TEST_ASSERT_EQUAL(AST_CONDITION, del->where->type);
+    ConditionNode* cond = (ConditionNode*)del->where;
+
+    // Left operand: IDENTIFIER "id"
+    TEST_ASSERT_EQUAL(AST_IDENTIFIER, cond->left_operand->type);
+    IdentifierNode* id_node = (IdentifierNode*)cond->left_operand;
+    TEST_ASSERT_EQUAL_STRING("id", id_node->name);
+
+    // Right operand: LITERAL 1
+    TEST_ASSERT_EQUAL(AST_LITERAL, cond->right_operand->type);
+    LiteralNode* lit_node = (LiteralNode*)cond->right_operand;
+    TEST_ASSERT_EQUAL(TYPE_INTEGER, lit_node->value->type);
+    TEST_ASSERT_EQUAL(1, lit_node->value->data.integer_value);
 
     ast_free(ast);
     parser_free(parser);
@@ -795,8 +843,16 @@ void test_parse_korean_delete_with_컬럼(void) {
 
     DeleteNode* del = (DeleteNode*)ast;
     TEST_ASSERT_EQUAL_STRING("users", del->table_name);
+
+    // WHERE clause is now an AST node (CONDITION)
     TEST_ASSERT_NOT_NULL(del->where);
-    TEST_ASSERT_EQUAL_STRING("age", del->where->column_name);
+    TEST_ASSERT_EQUAL(AST_CONDITION, del->where->type);
+    ConditionNode* cond = (ConditionNode*)del->where;
+
+    // Left operand: IDENTIFIER "age"
+    TEST_ASSERT_EQUAL(AST_IDENTIFIER, cond->left_operand->type);
+    IdentifierNode* id_node = (IdentifierNode*)cond->left_operand;
+    TEST_ASSERT_EQUAL_STRING("age", id_node->name);
 
     ast_free(ast);
     parser_free(parser);
@@ -813,6 +869,207 @@ void test_parse_korean_delete_without_marker(void) {
     DeleteNode* del = (DeleteNode*)ast;
     TEST_ASSERT_EQUAL_STRING("users", del->table_name);
     TEST_ASSERT_NOT_NULL(del->where);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * Test Cases: P3.3 - WHERE Clause Parsing (English)
+ * ============================================================ */
+
+void test_parse_where_simple_equals(void) {
+    Parser* parser = NULL;
+    parser_init("SELECT * FROM users WHERE id = 100;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    TEST_ASSERT_EQUAL(AST_CONDITION, select->where->type);
+
+    ConditionNode* cond = (ConditionNode*)select->where;
+    TEST_ASSERT_EQUAL(AST_IDENTIFIER, cond->left_operand->type);
+    TEST_ASSERT_EQUAL(TOKEN_EQUALS, cond->operator);
+    TEST_ASSERT_EQUAL(AST_LITERAL, cond->right_operand->type);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_where_all_operators(void) {
+    const char* queries[] = {
+        "SELECT * FROM t WHERE a = 1;",
+        "SELECT * FROM t WHERE a != 2;",
+        "SELECT * FROM t WHERE a < 3;",
+        "SELECT * FROM t WHERE a > 4;",
+        "SELECT * FROM t WHERE a <= 5;",
+        "SELECT * FROM t WHERE a >= 6;",
+    };
+
+    TokenType expected_ops[] = {
+        TOKEN_EQUALS, TOKEN_NE, TOKEN_LT,
+        TOKEN_GT, TOKEN_LE, TOKEN_GE
+    };
+
+    for (int i = 0; i < 6; i++) {
+        Parser* parser = NULL;
+        parser_init(queries[i], &parser);
+
+        ASTNode* ast = parser_parse(parser);
+        SelectNode* select = (SelectNode*)ast;
+
+        TEST_ASSERT_NOT_NULL(select->where);
+        TEST_ASSERT_EQUAL(AST_CONDITION, select->where->type);
+
+        ConditionNode* cond = (ConditionNode*)select->where;
+        TEST_ASSERT_EQUAL(expected_ops[i], cond->operator);
+
+        ast_free(ast);
+        parser_free(parser);
+    }
+}
+
+void test_parse_where_text_literal(void) {
+    Parser* parser = NULL;
+    parser_init("SELECT * FROM users WHERE name = 'Alice';", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    ConditionNode* cond = (ConditionNode*)select->where;
+
+    // Right operand should be TEXT literal
+    TEST_ASSERT_EQUAL(AST_LITERAL, cond->right_operand->type);
+    LiteralNode* lit = (LiteralNode*)cond->right_operand;
+    TEST_ASSERT_EQUAL(TYPE_TEXT, lit->value->type);
+    TEST_ASSERT_EQUAL_STRING("Alice", lit->value->data.text_value);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_where_and_operator(void) {
+    Parser* parser = NULL;
+    parser_init("SELECT * FROM users WHERE age >= 18 AND name != 'Bob';", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, select->where->type);
+
+    LogicalOpNode* logical = (LogicalOpNode*)select->where;
+    TEST_ASSERT_EQUAL(TOKEN_AND, logical->operator);
+    TEST_ASSERT_EQUAL(AST_CONDITION, logical->left_condition->type);
+    TEST_ASSERT_EQUAL(AST_CONDITION, logical->right_condition->type);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_where_or_operator(void) {
+    Parser* parser = NULL;
+    parser_init("SELECT * FROM users WHERE x < 5 OR y > 10;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, select->where->type);
+
+    LogicalOpNode* logical = (LogicalOpNode*)select->where;
+    TEST_ASSERT_EQUAL(TOKEN_OR, logical->operator);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_where_precedence(void) {
+    // a = 1 OR b = 2 AND c = 3  should parse as  a = 1 OR (b = 2 AND c = 3)
+    Parser* parser = NULL;
+    parser_init("SELECT * FROM t WHERE a = 1 OR b = 2 AND c = 3;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, select->where->type);
+
+    LogicalOpNode* or_node = (LogicalOpNode*)select->where;
+    TEST_ASSERT_EQUAL(TOKEN_OR, or_node->operator);
+
+    // Left should be: a = 1
+    TEST_ASSERT_EQUAL(AST_CONDITION, or_node->left_condition->type);
+
+    // Right should be: b = 2 AND c = 3
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, or_node->right_condition->type);
+    LogicalOpNode* and_node = (LogicalOpNode*)or_node->right_condition;
+    TEST_ASSERT_EQUAL(TOKEN_AND, and_node->operator);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_where_complex(void) {
+    // (a > 1 AND b < 5) OR (c = 10 AND d != 20)
+    Parser* parser = NULL;
+    parser_init("SELECT * FROM t WHERE a > 1 AND b < 5 OR c = 10 AND d != 20;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, select->where->type);
+
+    // Top level is OR
+    LogicalOpNode* or_node = (LogicalOpNode*)select->where;
+    TEST_ASSERT_EQUAL(TOKEN_OR, or_node->operator);
+
+    // Both sides are AND nodes
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, or_node->left_condition->type);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, or_node->right_condition->type);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_where_error_missing_operand(void) {
+    Parser* parser = NULL;
+    parser_init("SELECT * FROM users WHERE age =;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+
+    // Should have error
+    TEST_ASSERT_NULL(ast);
+    TEST_ASSERT_TRUE(parser->error_count > 0);
+
+    parser_free(parser);
+}
+
+void test_parse_where_error_invalid_operator(void) {
+    Parser* parser = NULL;
+    parser_init("SELECT * FROM users WHERE age + 20;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+
+    // Should have error (+ is not a valid comparison operator)
+    TEST_ASSERT_NULL(ast);
+    TEST_ASSERT_TRUE(parser->error_count > 0);
+
+    parser_free(parser);
+}
+
+void test_parse_select_without_where(void) {
+    Parser* parser = NULL;
+    parser_init("SELECT * FROM users;", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    // WHERE should be NULL (no WHERE clause)
+    TEST_ASSERT_NULL(select->where);
 
     ast_free(ast);
     parser_free(parser);
@@ -892,6 +1149,18 @@ int main(void) {
     RUN_TEST(test_parse_korean_delete_with_것);
     RUN_TEST(test_parse_korean_delete_with_컬럼);
     RUN_TEST(test_parse_korean_delete_without_marker);
+
+    /* P3.3: WHERE Clause Parsing (English) */
+    RUN_TEST(test_parse_where_simple_equals);
+    RUN_TEST(test_parse_where_all_operators);
+    RUN_TEST(test_parse_where_text_literal);
+    RUN_TEST(test_parse_where_and_operator);
+    RUN_TEST(test_parse_where_or_operator);
+    RUN_TEST(test_parse_where_precedence);
+    RUN_TEST(test_parse_where_complex);
+    RUN_TEST(test_parse_where_error_missing_operand);
+    RUN_TEST(test_parse_where_error_invalid_operator);
+    RUN_TEST(test_parse_select_without_where);
 
     return UNITY_END();
 }

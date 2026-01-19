@@ -14,7 +14,11 @@ static Value** parse_value_list(Parser* parser, size_t* count_out);
 static Value* parse_single_value(Parser* parser);
 static char** parse_column_list(Parser* parser, size_t* count_out);
 static DataType parse_data_type(Parser* parser);
-static WhereClause* parse_english_where_clause(Parser* parser);
+static ASTNode* parse_english_where_clause(Parser* parser);
+static ASTNode* parse_operand(Parser* parser);
+static ASTNode* parse_condition(Parser* parser);
+static ASTNode* parse_and_expression(Parser* parser);
+static ASTNode* parse_or_expression(Parser* parser);
 
 /* ============================================================
  * CREATE TABLE Parser
@@ -344,13 +348,31 @@ static SelectNode* parse_english_select(Parser* parser) {
     char* table_name_copy = strdup(table_name);
     parser_advance(parser);
 
+    // Parse optional WHERE clause
+    ASTNode* where = parse_english_where_clause(parser);
+
+    // Check for parsing errors in WHERE clause
+    if (parser_has_errors(parser)) {
+        if (columns) {
+            for (size_t i = 0; i < column_count; i++) {
+                free(columns[i]);
+            }
+            free(columns);
+        }
+        free(table_name_copy);
+        if (where) {
+            ast_free(where);
+        }
+        return NULL;
+    }
+
     // Optional semicolon
     if (parser_match(parser, TOKEN_SEMICOLON)) {
         parser_advance(parser);
     }
 
-    // Create AST node (no WHERE clause for now)
-    SelectNode* node = select_node_create(columns, column_count, table_name_copy, NULL);
+    // Create AST node with WHERE clause
+    SelectNode* node = select_node_create(columns, column_count, table_name_copy, where);
     free(table_name_copy);
 
     return node;
@@ -434,46 +456,157 @@ static Value* parse_single_value(Parser* parser) {
  * WHERE Clause Parser
  * ============================================================ */
 
-static WhereClause* parse_english_where_clause(Parser* parser) {
-    // WHERE column_name operator value
+/**
+ * Parse an operand (column name or literal value).
+ * Returns: ASTNode* (IDENTIFIER or LITERAL)
+ */
+static ASTNode* parse_operand(Parser* parser) {
+    TokenType type = parser_current_type(parser);
 
+    // Case 1: Column identifier
+    if (type == TOKEN_IDENTIFIER) {
+        const char* name = parser_current_value(parser);
+        ASTNode* node = (ASTNode*)identifier_node_create(name);
+        parser_advance(parser);
+        return node;
+    }
+
+    // Case 2: Integer literal
+    if (type == TOKEN_INTEGER_LITERAL) {
+        const char* value_str = parser_current_value(parser);
+        i64 value = atoll(value_str);
+        Value* val = value_create_integer(value);
+        ASTNode* node = (ASTNode*)literal_node_create(val);
+        parser_advance(parser);
+        return node;
+    }
+
+    // Case 3: String literal
+    if (type == TOKEN_STRING_LITERAL) {
+        const char* value_str = parser_current_value(parser);
+        Value* val = value_create_text(value_str);
+        ASTNode* node = (ASTNode*)literal_node_create(val);
+        parser_advance(parser);
+        return node;
+    }
+
+    // Error: Invalid operand
+    parser_error(parser, "Expected column name or literal value in WHERE clause");
+    return NULL;
+}
+
+/**
+ * Parse a comparison condition: operand operator operand
+ * Returns: ASTNode* (CONDITION node)
+ */
+static ASTNode* parse_condition(Parser* parser) {
+    // Parse left operand
+    ASTNode* left = parse_operand(parser);
+    if (!left) return NULL;
+
+    // Get comparison operator
+    TokenType op = parser_current_type(parser);
+    if (op != TOKEN_EQUALS && op != TOKEN_NE &&
+        op != TOKEN_LT && op != TOKEN_GT &&
+        op != TOKEN_LE && op != TOKEN_GE) {
+        parser_error(parser, "Expected comparison operator (=, !=, <, >, <=, >=)");
+        ast_free(left);
+        return NULL;
+    }
+    parser_advance(parser);
+
+    // Parse right operand
+    ASTNode* right = parse_operand(parser);
+    if (!right) {
+        ast_free(left);
+        return NULL;
+    }
+
+    // Create condition node
+    return (ASTNode*)condition_node_create(left, op, right);
+}
+
+/**
+ * Parse AND expression: condition AND condition AND ...
+ * Returns: ASTNode* (CONDITION or LOGICAL_OP with AND)
+ */
+static ASTNode* parse_and_expression(Parser* parser) {
+    // Parse first condition
+    ASTNode* left = parse_condition(parser);
+    if (!left) return NULL;
+
+    // Check for AND operators
+    while (parser_match(parser, TOKEN_AND)) {
+        parser_advance(parser);
+
+        // Parse next condition
+        ASTNode* right = parse_condition(parser);
+        if (!right) {
+            ast_free(left);
+            return NULL;
+        }
+
+        // Combine with AND
+        left = (ASTNode*)logical_op_node_create(left, TOKEN_AND, right);
+        if (!left) {
+            // logical_op_node_create failed (memory allocation)
+            return NULL;
+        }
+    }
+
+    return left;
+}
+
+/**
+ * Parse OR expression: and_expression OR and_expression OR ...
+ * Returns: ASTNode* (CONDITION or LOGICAL_OP with OR/AND)
+ */
+static ASTNode* parse_or_expression(Parser* parser) {
+    // Parse first AND expression
+    ASTNode* left = parse_and_expression(parser);
+    if (!left) return NULL;
+
+    // Check for OR operators
+    while (parser_match(parser, TOKEN_OR)) {
+        parser_advance(parser);
+
+        // Parse next AND expression
+        ASTNode* right = parse_and_expression(parser);
+        if (!right) {
+            ast_free(left);
+            return NULL;
+        }
+
+        // Combine with OR
+        left = (ASTNode*)logical_op_node_create(left, TOKEN_OR, right);
+        if (!left) {
+            return NULL;
+        }
+    }
+
+    return left;
+}
+
+/**
+ * Parse WHERE clause: WHERE <expression>
+ * Returns: ASTNode* (WHERE expression tree, or NULL if no WHERE)
+ */
+static ASTNode* parse_english_where_clause(Parser* parser) {
+    // WHERE keyword is optional (for backward compatibility)
     if (!parser_match(parser, TOKEN_WHERE)) {
         return NULL;  // No WHERE clause
     }
 
-    parser_advance(parser);
+    parser_advance(parser);  // Consume WHERE
 
-    // Get column name
-    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
-        parser_error(parser, "Expected column name in WHERE clause");
-        return NULL;
-    }
-    char* column_name = strdup(parser_current_value(parser));
-    if (!column_name) {
-        return NULL;
-    }
-    parser_advance(parser);
-
-    // Get operator
-    TokenType op = parser_current_type(parser);
-    if (op != TOKEN_EQUALS && op != TOKEN_GT && op != TOKEN_LT &&
-        op != TOKEN_NE && op != TOKEN_GE && op != TOKEN_LE) {
-        parser_error(parser, "Expected comparison operator (=, >, <, !=, >=, <=)");
-        free(column_name);
-        return NULL;
-    }
-    parser_advance(parser);
-
-    // Get value
-    Value* value = parse_single_value(parser);
-    if (!value) {
-        free(column_name);
+    // Parse the WHERE expression
+    ASTNode* where_expr = parse_or_expression(parser);
+    if (!where_expr) {
+        // Error already recorded by parse_or_expression
         return NULL;
     }
 
-    WhereClause* where = where_clause_create(column_name, op, value);
-    free(column_name);
-    return where;
+    return where_expr;
 }
 
 /* ============================================================
@@ -534,7 +667,7 @@ static UpdateNode* parse_english_update(Parser* parser) {
     }
 
     // Optional WHERE clause
-    WhereClause* where = parse_english_where_clause(parser);
+    ASTNode* where = parse_english_where_clause(parser);
 
     // Optional semicolon
     if (parser_match(parser, TOKEN_SEMICOLON)) {
@@ -576,7 +709,7 @@ static DeleteNode* parse_english_delete(Parser* parser) {
     parser_advance(parser);
 
     // Optional WHERE clause
-    WhereClause* where = parse_english_where_clause(parser);
+    ASTNode* where = parse_english_where_clause(parser);
 
     // Optional semicolon
     if (parser_match(parser, TOKEN_SEMICOLON)) {

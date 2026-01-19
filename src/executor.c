@@ -7,6 +7,57 @@
 #include <stdio.h>
 
 /* ============================================================
+ * Temporary WHERE Helper (for backward compatibility)
+ * TODO: Remove in P3.6 when WHERE evaluator is implemented
+ * ============================================================ */
+
+// Temporary structure to extract simple WHERE conditions
+typedef struct {
+    char* column_name;
+    TokenType operator;
+    Value* value;
+} SimpleWhere;
+
+// Extract simple WHERE condition from AST (only handles CONDITION nodes)
+// Returns NULL if WHERE is NULL or not a simple condition
+static SimpleWhere* extract_simple_where(ASTNode* where_ast) {
+    if (!where_ast) {
+        return NULL;
+    }
+
+    // Only handle simple CONDITION nodes (not LOGICAL_OP)
+    if (where_ast->type != AST_CONDITION) {
+        return NULL;  // Complex WHERE not supported yet
+    }
+
+    ConditionNode* cond = (ConditionNode*)where_ast;
+
+    // Extract left operand (must be IDENTIFIER)
+    if (cond->left_operand->type != AST_IDENTIFIER) {
+        return NULL;
+    }
+    IdentifierNode* id_node = (IdentifierNode*)cond->left_operand;
+
+    // Extract right operand (must be LITERAL)
+    if (cond->right_operand->type != AST_LITERAL) {
+        return NULL;
+    }
+    LiteralNode* lit_node = (LiteralNode*)cond->right_operand;
+
+    // Create simple where structure
+    SimpleWhere* simple = malloc(sizeof(SimpleWhere));
+    if (!simple) {
+        return NULL;
+    }
+
+    simple->column_name = id_node->name;  // Borrow pointer
+    simple->operator = cond->operator;
+    simple->value = lit_node->value;  // Borrow pointer
+
+    return simple;
+}
+
+/* ============================================================
  * Executor Management Functions
  * ============================================================ */
 
@@ -568,24 +619,26 @@ ExecuteResult* execute_update(Executor* executor, UpdateNode* node) {
                     bool should_update = true;
 
                     // Evaluate WHERE clause if present
-                    if (node->where) {
-                        int where_col_index = schema_find_column_index(schema, node->where->column_name);
+                    SimpleWhere* where = extract_simple_where(node->where);
+                    if (where) {
+                        int where_col_index = schema_find_column_index(schema, where->column_name);
                         if (where_col_index < 0) {
                             row_free(row);
                             cursor_close(cursor);
                             free(keys_to_update);
+                            free(where);
                             char error_msg[256];
                             snprintf(error_msg, sizeof(error_msg),
                                      "Column '%s' in WHERE clause does not exist",
-                                     node->where->column_name);
+                                     where->column_name);
                             return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
                         }
 
                         Value* row_value = &row->values[where_col_index];
-                        Value* where_value = node->where->value;
+                        Value* where_value = where->value;
 
                         // Simple equality check (TOKEN_EQUALS only for now)
-                        if (node->where->operator == TOKEN_EQUALS) {
+                        if (where->operator == TOKEN_EQUALS) {
                             if (row_value->type != where_value->type) {
                                 should_update = false;
                             } else if (row_value->type == TYPE_INTEGER) {
@@ -594,6 +647,7 @@ ExecuteResult* execute_update(Executor* executor, UpdateNode* node) {
                                 should_update = (strcmp(row_value->data.text_value, where_value->data.text_value) == 0);
                             }
                         }
+                        free(where);
                     }
 
                     if (should_update) {
@@ -743,24 +797,26 @@ ExecuteResult* execute_delete(Executor* executor, DeleteNode* node) {
                     bool should_delete = true;
 
                     // Evaluate WHERE clause if present
-                    if (node->where) {
-                        int where_col_index = schema_find_column_index(schema, node->where->column_name);
+                    SimpleWhere* where = extract_simple_where(node->where);
+                    if (where) {
+                        int where_col_index = schema_find_column_index(schema, where->column_name);
                         if (where_col_index < 0) {
                             row_free(row);
                             cursor_close(cursor);
                             free(keys_to_delete);
+                            free(where);
                             char error_msg[256];
                             snprintf(error_msg, sizeof(error_msg),
                                      "Column '%s' in WHERE clause does not exist",
-                                     node->where->column_name);
+                                     where->column_name);
                             return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
                         }
 
                         Value* row_value = &row->values[where_col_index];
-                        Value* where_value = node->where->value;
+                        Value* where_value = where->value;
 
                         // Simple equality check (TOKEN_EQUALS only for now)
-                        if (node->where->operator == TOKEN_EQUALS) {
+                        if (where->operator == TOKEN_EQUALS) {
                             if (row_value->type != where_value->type) {
                                 should_delete = false;
                             } else if (row_value->type == TYPE_INTEGER) {
@@ -769,6 +825,7 @@ ExecuteResult* execute_delete(Executor* executor, DeleteNode* node) {
                                 should_delete = (strcmp(row_value->data.text_value, where_value->data.text_value) == 0);
                             }
                         }
+                        free(where);
                     }
 
                     if (should_delete) {
