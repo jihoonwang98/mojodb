@@ -1076,6 +1076,218 @@ void test_parse_select_without_where(void) {
 }
 
 /* ============================================================
+ * Test Cases: P3.4 - WHERE Clause Parsing (Korean)
+ * ============================================================ */
+
+void test_parse_korean_where_simple_equals(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 id = 100인 모든 컬럼 조회", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    TEST_ASSERT_EQUAL(AST_CONDITION, select->where->type);
+
+    ConditionNode* cond = (ConditionNode*)select->where;
+    TEST_ASSERT_EQUAL(AST_IDENTIFIER, cond->left_operand->type);
+    TEST_ASSERT_EQUAL(TOKEN_EQUALS, cond->operator);
+    TEST_ASSERT_EQUAL(AST_LITERAL, cond->right_operand->type);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_where_all_operators(void) {
+    const char* queries[] = {
+        "t에서 a = 1인 모든 컬럼 조회",
+        "t에서 a != 2인 모든 컬럼 조회",
+        "t에서 a < 3인 모든 컬럼 조회",
+        "t에서 a > 4인 모든 컬럼 조회",
+        "t에서 a <= 5인 모든 컬럼 조회",
+        "t에서 a >= 6인 모든 컬럼 조회",
+    };
+
+    TokenType expected_ops[] = {
+        TOKEN_EQUALS, TOKEN_NE, TOKEN_LT,
+        TOKEN_GT, TOKEN_LE, TOKEN_GE
+    };
+
+    for (int i = 0; i < 6; i++) {
+        Parser* parser = NULL;
+        parser_init(queries[i], &parser);
+
+        ASTNode* ast = parser_parse(parser);
+        SelectNode* select = (SelectNode*)ast;
+
+        TEST_ASSERT_NOT_NULL(select->where);
+        TEST_ASSERT_EQUAL(AST_CONDITION, select->where->type);
+
+        ConditionNode* cond = (ConditionNode*)select->where;
+        TEST_ASSERT_EQUAL(expected_ops[i], cond->operator);
+
+        ast_free(ast);
+        parser_free(parser);
+    }
+}
+
+void test_parse_korean_where_text_literal(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 name = 'Alice'인 모든 컬럼 조회", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    ConditionNode* cond = (ConditionNode*)select->where;
+
+    TEST_ASSERT_EQUAL(AST_LITERAL, cond->right_operand->type);
+    LiteralNode* lit = (LiteralNode*)cond->right_operand;
+    TEST_ASSERT_EQUAL(TYPE_TEXT, lit->value->type);
+    TEST_ASSERT_EQUAL_STRING("Alice", lit->value->data.text_value);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_where_and_operator(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 age >= 18 그리고 name != 'Bob'인 모든 컬럼 조회", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, select->where->type);
+
+    LogicalOpNode* logical = (LogicalOpNode*)select->where;
+    TEST_ASSERT_EQUAL(TOKEN_그리고, logical->operator);  // Korean token!
+    TEST_ASSERT_EQUAL(AST_CONDITION, logical->left_condition->type);
+    TEST_ASSERT_EQUAL(AST_CONDITION, logical->right_condition->type);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_where_or_operator(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 x < 5 또는 y > 10인 모든 컬럼 조회", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, select->where->type);
+
+    LogicalOpNode* logical = (LogicalOpNode*)select->where;
+    TEST_ASSERT_EQUAL(TOKEN_또는, logical->operator);  // Korean token!
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_where_precedence(void) {
+    // a = 1 또는 b = 2 그리고 c = 3인  should parse as  a = 1 또는 (b = 2 그리고 c = 3)
+    Parser* parser = NULL;
+    parser_init("t에서 a = 1 또는 b = 2 그리고 c = 3인 모든 컬럼 조회", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, select->where->type);
+
+    LogicalOpNode* or_node = (LogicalOpNode*)select->where;
+    TEST_ASSERT_EQUAL(TOKEN_또는, or_node->operator);
+
+    // Left should be: a = 1
+    TEST_ASSERT_EQUAL(AST_CONDITION, or_node->left_condition->type);
+
+    // Right should be: b = 2 그리고 c = 3
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, or_node->right_condition->type);
+    LogicalOpNode* and_node = (LogicalOpNode*)or_node->right_condition;
+    TEST_ASSERT_EQUAL(TOKEN_그리고, and_node->operator);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_where_complex(void) {
+    // (a > 1 그리고 b < 5) 또는 (c = 10 그리고 d != 20)인
+    Parser* parser = NULL;
+    parser_init("t에서 a > 1 그리고 b < 5 또는 c = 10 그리고 d != 20인 모든 컬럼 조회", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    TEST_ASSERT_NOT_NULL(select->where);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, select->where->type);
+
+    // Top level is OR
+    LogicalOpNode* or_node = (LogicalOpNode*)select->where;
+    TEST_ASSERT_EQUAL(TOKEN_또는, or_node->operator);
+
+    // Both sides are AND nodes
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, or_node->left_condition->type);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, or_node->right_condition->type);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_update_with_where_complex(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 age > 20 그리고 status = 1인 것의 name을 'Updated'로 수정", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_UPDATE, ast->type);
+
+    UpdateNode* update = (UpdateNode*)ast;
+    TEST_ASSERT_NOT_NULL(update->where);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, update->where->type);
+
+    LogicalOpNode* logical = (LogicalOpNode*)update->where;
+    TEST_ASSERT_EQUAL(TOKEN_그리고, logical->operator);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_delete_with_where_complex(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 score < 50 또는 active = 0인 것 삭제", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_DELETE, ast->type);
+
+    DeleteNode* del = (DeleteNode*)ast;
+    TEST_ASSERT_NOT_NULL(del->where);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, del->where->type);
+
+    LogicalOpNode* logical = (LogicalOpNode*)del->where;
+    TEST_ASSERT_EQUAL(TOKEN_또는, logical->operator);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_korean_select_without_where(void) {
+    Parser* parser = NULL;
+    parser_init("users에서 모든 컬럼 조회", &parser);
+
+    ASTNode* ast = parser_parse(parser);
+    SelectNode* select = (SelectNode*)ast;
+
+    // WHERE should be NULL (no WHERE clause)
+    TEST_ASSERT_NULL(select->where);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -1161,6 +1373,18 @@ int main(void) {
     RUN_TEST(test_parse_where_error_missing_operand);
     RUN_TEST(test_parse_where_error_invalid_operator);
     RUN_TEST(test_parse_select_without_where);
+
+    /* P3.4: Korean WHERE Clause Parsing */
+    RUN_TEST(test_parse_korean_where_simple_equals);
+    RUN_TEST(test_parse_korean_where_all_operators);
+    RUN_TEST(test_parse_korean_where_text_literal);
+    RUN_TEST(test_parse_korean_where_and_operator);
+    RUN_TEST(test_parse_korean_where_or_operator);
+    RUN_TEST(test_parse_korean_where_precedence);
+    RUN_TEST(test_parse_korean_where_complex);
+    RUN_TEST(test_parse_korean_update_with_where_complex);
+    RUN_TEST(test_parse_korean_delete_with_where_complex);
+    RUN_TEST(test_parse_korean_select_without_where);
 
     return UNITY_END();
 }

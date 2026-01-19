@@ -4,6 +4,7 @@
 #include "../include/ast.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdbool.h>
 
 /* ============================================================
  * Forward Declarations (Internal Helpers)
@@ -14,7 +15,11 @@ static Value** parse_korean_value_list(Parser* parser, size_t* count_out);
 static Value* parse_single_value(Parser* parser);
 static char** parse_korean_column_list(Parser* parser, size_t* count_out);
 static DataType parse_korean_data_type(Parser* parser);
-static WhereClause* parse_korean_where_condition(Parser* parser);
+static ASTNode* parse_korean_operand(Parser* parser);
+static ASTNode* parse_korean_condition(Parser* parser);
+static ASTNode* parse_korean_and_expression(Parser* parser);
+static ASTNode* parse_korean_or_expression(Parser* parser);
+static ASTNode* parse_korean_where_expression(Parser* parser);
 
 /* ============================================================
  * CREATE TABLE Parser (Korean)
@@ -291,6 +296,17 @@ static SelectNode* parse_korean_select(Parser* parser, const char* table_name) {
         return NULL;
     }
 
+    // Try to parse WHERE clause (comes BEFORE column list in Korean)
+    // Pattern: users에서 age > 20인 모든 컬럼 조회
+    ASTNode* where = parse_korean_where_expression(parser);
+
+    // Check for parsing errors
+    if (parser_has_errors(parser)) {
+        free(table_name_copy);
+        if (where) ast_free(where);
+        return NULL;
+    }
+
     // Parse column list or 모든 컬럼
     char** columns = NULL;
     size_t column_count = 0;
@@ -317,6 +333,7 @@ static SelectNode* parse_korean_select(Parser* parser, const char* table_name) {
         columns = parse_korean_column_list(parser, &column_count);
         if (!columns) {
             free(table_name_copy);
+            if (where) ast_free(where);
             return NULL;
         }
     }
@@ -330,11 +347,12 @@ static SelectNode* parse_korean_select(Parser* parser, const char* table_name) {
             }
             free(columns);
         }
+        if (where) ast_free(where);
         return NULL;
     }
 
-    // Create AST node (no WHERE clause for now)
-    SelectNode* node = select_node_create(columns, column_count, table_name_copy, NULL);
+    // Create AST node with WHERE clause
+    SelectNode* node = select_node_create(columns, column_count, table_name_copy, where);
     free(table_name_copy);
 
     return node;
@@ -418,50 +436,209 @@ static Value* parse_single_value(Parser* parser) {
  * WHERE Clause Parser (Korean)
  * ============================================================ */
 
-static WhereClause* parse_korean_where_condition(Parser* parser) {
-    // column가 value인
-    // Note: Korean WHERE always uses EQUALS operator
+/**
+ * Parse operand (column identifier or literal value)
+ * Returns: ASTNode* (IDENTIFIER or LITERAL)
+ */
+static ASTNode* parse_korean_operand(Parser* parser) {
+    TokenType type = parser_current_type(parser);
 
-    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+    // Case 1: Column identifier
+    if (type == TOKEN_IDENTIFIER) {
+        const char* name = parser_current_value(parser);
+        ASTNode* node = (ASTNode*)identifier_node_create(name);
+        parser_advance(parser);
+        return node;
+    }
+
+    // Case 2: Integer literal
+    if (type == TOKEN_INTEGER_LITERAL) {
+        const char* value_str = parser_current_value(parser);
+        i64 value = atoll(value_str);
+        Value* val = value_create_integer(value);
+        ASTNode* node = (ASTNode*)literal_node_create(val);
+        parser_advance(parser);
+        return node;
+    }
+
+    // Case 3: String literal
+    if (type == TOKEN_STRING_LITERAL) {
+        const char* value_str = parser_current_value(parser);
+        Value* val = value_create_text(value_str);
+        ASTNode* node = (ASTNode*)literal_node_create(val);
+        parser_advance(parser);
+        return node;
+    }
+
+    // Error: Invalid operand
+    parser_error(parser, "Expected column name or literal value in WHERE clause");
+    return NULL;
+}
+
+/**
+ * Parse comparison condition: operand operator operand
+ * Returns: ASTNode* (CONDITION node)
+ */
+static ASTNode* parse_korean_condition(Parser* parser) {
+    // Parse left operand
+    ASTNode* left = parse_korean_operand(parser);
+    if (!left) return NULL;
+
+    // Get comparison operator (all 6 supported)
+    TokenType op = parser_current_type(parser);
+    if (op != TOKEN_EQUALS && op != TOKEN_NE &&
+        op != TOKEN_LT && op != TOKEN_GT &&
+        op != TOKEN_LE && op != TOKEN_GE) {
+        parser_error(parser, "Expected comparison operator (=, !=, <, >, <=, >=)");
+        ast_free(left);
+        return NULL;
+    }
+    parser_advance(parser);
+
+    // Parse right operand
+    ASTNode* right = parse_korean_operand(parser);
+    if (!right) {
+        ast_free(left);
+        return NULL;
+    }
+
+    // Create condition node
+    return (ASTNode*)condition_node_create(left, op, right);
+}
+
+/**
+ * Parse AND expression: condition 그리고 condition 그리고 ...
+ * Returns: ASTNode* (CONDITION or LOGICAL_OP with 그리고)
+ */
+static ASTNode* parse_korean_and_expression(Parser* parser) {
+    // Parse first condition
+    ASTNode* left = parse_korean_condition(parser);
+    if (!left) return NULL;
+
+    // Check for 그리고 operators
+    while (parser_match(parser, TOKEN_그리고)) {
+        parser_advance(parser);
+
+        // Parse next condition
+        ASTNode* right = parse_korean_condition(parser);
+        if (!right) {
+            ast_free(left);
+            return NULL;
+        }
+
+        // Combine with 그리고 (use Korean token!)
+        left = (ASTNode*)logical_op_node_create(left, TOKEN_그리고, right);
+        if (!left) {
+            return NULL;
+        }
+    }
+
+    return left;
+}
+
+/**
+ * Parse OR expression: and_expression 또는 and_expression 또는 ...
+ * Returns: ASTNode* (complex expression tree)
+ */
+static ASTNode* parse_korean_or_expression(Parser* parser) {
+    // Parse first AND expression
+    ASTNode* left = parse_korean_and_expression(parser);
+    if (!left) return NULL;
+
+    // Check for 또는 operators
+    while (parser_match(parser, TOKEN_또는)) {
+        parser_advance(parser);
+
+        // Parse next AND expression
+        ASTNode* right = parse_korean_and_expression(parser);
+        if (!right) {
+            ast_free(left);
+            return NULL;
+        }
+
+        // Combine with 또는 (use Korean token!)
+        left = (ASTNode*)logical_op_node_create(left, TOKEN_또는, right);
+        if (!left) {
+            return NULL;
+        }
+    }
+
+    return left;
+}
+
+/**
+ * Check if there's a 인 token somewhere ahead (lookahead for WHERE clause)
+ * Returns: true if 인 exists before end of statement, false otherwise
+ */
+static bool has_인_ahead(Parser* parser) {
+    // Use parser_peek_ahead to scan for 인 without modifying parser state
+    for (size_t i = 0; i < 100; i++) {  // Reasonable limit to prevent infinite loops
+        Token* token = parser_peek_ahead(parser, i);
+        if (!token) {
+            return false;  // Reached end
+        }
+
+        TokenType type = token->type;
+        token_free(token);  // Free the token returned by parser_peek_ahead
+
+        if (type == TOKEN_EOF || type == TOKEN_SEMICOLON) {
+            return false;  // Reached end without finding 인
+        }
+
+        if (type == TOKEN_인) {
+            return true;  // Found 인
+        }
+
+        // Stop at statement-ending keywords
+        if (type == TOKEN_조회 ||
+            type == TOKEN_수정 ||
+            type == TOKEN_삭제) {
+            return false;  // Reached end of statement without finding 인
+        }
+    }
+
+    return false;  // Exceeded reasonable lookahead
+}
+
+/**
+ * Parse Korean WHERE expression: <expression> 인
+ * Returns: ASTNode* (WHERE expression tree, or NULL if no WHERE)
+ */
+static ASTNode* parse_korean_where_expression(Parser* parser) {
+    // Korean syntax: <expression> 인 (postfix, not prefix)
+    // Must parse expression FIRST, then check for 인 marker
+
+    // Quick check: WHERE clauses must start with an identifier (column name)
+    // If current token is a keyword like 모든, 것, 컬럼, etc., there's no WHERE
+    TokenType current = parser_current_type(parser);
+    if (current != TOKEN_IDENTIFIER &&
+        current != TOKEN_INTEGER_LITERAL &&
+        current != TOKEN_STRING_LITERAL) {
         return NULL;  // No WHERE clause
     }
 
-    // Save column name before advancing
-    char* column_name = strdup(parser_current_value(parser));
-    if (!column_name) {
-        return NULL;
-    }
-    parser_advance(parser);
-
-    // Check for 가 (subject particle)
-    if (!parser_match(parser, TOKEN_가)) {
-        // Not a WHERE clause, caller should handle backtracking
-        free(column_name);
-        return NULL;
+    // Lookahead check: if there's no 인 ahead, there's no WHERE clause
+    if (!has_인_ahead(parser)) {
+        return NULL;  // No WHERE clause
     }
 
-    parser_advance(parser);
-
-    // Get value
-    Value* value = parse_single_value(parser);
-    if (!value) {
-        free(column_name);
-        return NULL;
+    // Try to parse WHERE expression
+    ASTNode* expr = parse_korean_or_expression(parser);
+    if (!expr) {
+        return NULL;  // No WHERE clause or parse error
     }
 
-    // Expect 인 (condition marker)
+    // Check for 인 marker
     if (!parser_match(parser, TOKEN_인)) {
-        parser_error(parser, "Expected 인 after WHERE condition");
-        free(column_name);
-        value_free(value);
+        // No 인 found - this isn't a WHERE clause
+        // Backtrack by freeing the parsed expression
+        ast_free(expr);
         return NULL;
     }
 
-    parser_advance(parser);
+    parser_advance(parser);  // Consume 인
 
-    WhereClause* where = where_clause_create(column_name, TOKEN_EQUALS, value);
-    free(column_name);
-    return where;
+    return expr;
 }
 
 /* ============================================================
@@ -480,7 +657,14 @@ static UpdateNode* parse_korean_update(Parser* parser, const char* table_name) {
     }
 
     // Parse WHERE condition
-    WhereClause* where = parse_korean_where_condition(parser);
+    ASTNode* where = parse_korean_where_expression(parser);
+
+    // Check for parsing errors
+    if (parser_has_errors(parser)) {
+        free(table_name_copy);
+        if (where) ast_free(where);
+        return NULL;
+    }
 
     // Optional: 것 or 컬럼
     if (parser_match(parser, TOKEN_것) || parser_match(parser, TOKEN_컬럼)) {
@@ -490,7 +674,7 @@ static UpdateNode* parse_korean_update(Parser* parser, const char* table_name) {
     // Expect 의 (possessive)
     if (parser_expect(parser, TOKEN_의) != STATUS_SUCCESS) {
         free(table_name_copy);
-        where_clause_free(where);
+        if (where) ast_free(where);
         return NULL;
     }
 
@@ -498,13 +682,13 @@ static UpdateNode* parse_korean_update(Parser* parser, const char* table_name) {
     if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
         parser_error(parser, "Expected column name");
         free(table_name_copy);
-        where_clause_free(where);
+        if (where) ast_free(where);
         return NULL;
     }
     char* column_name = strdup(parser_current_value(parser));
     if (!column_name) {
         free(table_name_copy);
-        where_clause_free(where);
+        if (where) ast_free(where);
         return NULL;
     }
     parser_advance(parser);
@@ -514,7 +698,7 @@ static UpdateNode* parse_korean_update(Parser* parser, const char* table_name) {
         parser_error(parser, "Expected 을 or 를");
         free(table_name_copy);
         free(column_name);
-        where_clause_free(where);
+        if (where) ast_free(where);
         return NULL;
     }
     parser_advance(parser);
@@ -524,7 +708,7 @@ static UpdateNode* parse_korean_update(Parser* parser, const char* table_name) {
     if (!new_value) {
         free(table_name_copy);
         free(column_name);
-        where_clause_free(where);
+        if (where) ast_free(where);
         return NULL;
     }
 
@@ -533,7 +717,7 @@ static UpdateNode* parse_korean_update(Parser* parser, const char* table_name) {
         parser_error(parser, "Expected 로 or 으로");
         free(table_name_copy);
         free(column_name);
-        where_clause_free(where);
+        if (where) ast_free(where);
         value_free(new_value);
         return NULL;
     }
@@ -543,7 +727,7 @@ static UpdateNode* parse_korean_update(Parser* parser, const char* table_name) {
     if (parser_expect(parser, TOKEN_수정) != STATUS_SUCCESS) {
         free(table_name_copy);
         free(column_name);
-        where_clause_free(where);
+        if (where) ast_free(where);
         value_free(new_value);
         return NULL;
     }
@@ -571,7 +755,14 @@ static DeleteNode* parse_korean_delete(Parser* parser, const char* table_name) {
     }
 
     // Parse WHERE condition
-    WhereClause* where = parse_korean_where_condition(parser);
+    ASTNode* where = parse_korean_where_expression(parser);
+
+    // Check for parsing errors
+    if (parser_has_errors(parser)) {
+        free(table_name_copy);
+        if (where) ast_free(where);
+        return NULL;
+    }
 
     // Optional: 것 or 컬럼
     if (parser_match(parser, TOKEN_것) || parser_match(parser, TOKEN_컬럼)) {
@@ -581,7 +772,7 @@ static DeleteNode* parse_korean_delete(Parser* parser, const char* table_name) {
     // Expect 삭제
     if (parser_expect(parser, TOKEN_삭제) != STATUS_SUCCESS) {
         free(table_name_copy);
-        where_clause_free(where);
+        if (where) ast_free(where);
         return NULL;
     }
 
