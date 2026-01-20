@@ -484,16 +484,20 @@ static ASTNode* parse_korean_condition(Parser* parser) {
     ASTNode* left = parse_korean_operand(parser);
     if (!left) return NULL;
 
-    // Get comparison operator (all 6 supported)
+    // Get comparison operator (all 6 supported + TOKEN_가)
     TokenType op = parser_current_type(parser);
     if (op != TOKEN_EQUALS && op != TOKEN_NE &&
         op != TOKEN_LT && op != TOKEN_GT &&
-        op != TOKEN_LE && op != TOKEN_GE) {
-        parser_error(parser, "Expected comparison operator (=, !=, <, >, <=, >=)");
+        op != TOKEN_LE && op != TOKEN_GE &&
+        op != TOKEN_가) {
+        parser_error(parser, "Expected comparison operator (=, !=, <, >, <=, >=) or 가");
         ast_free(left);
         return NULL;
     }
     parser_advance(parser);
+
+    // Map Korean subject particle 가 to EQUALS operator
+    TokenType operator = (op == TOKEN_가) ? TOKEN_EQUALS : op;
 
     // Parse right operand
     ASTNode* right = parse_korean_operand(parser);
@@ -502,8 +506,8 @@ static ASTNode* parse_korean_condition(Parser* parser) {
         return NULL;
     }
 
-    // Create condition node
-    return (ASTNode*)condition_node_create(left, op, right);
+    // Create condition node (using mapped operator)
+    return (ASTNode*)condition_node_create(left, operator, right);
 }
 
 /**
