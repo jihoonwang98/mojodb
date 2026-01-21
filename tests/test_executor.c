@@ -1825,6 +1825,123 @@ void test_delete_with_complex_where(void) {
 }
 
 /* ============================================================
+ * Additional Edge Case Tests (P3.6/P3.8 Coverage)
+ * ============================================================ */
+
+void test_select_where_valid_but_no_match(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age = 999 (valid WHERE, but no rows match)
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(999))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(0, result->result_set->row_count);  // Empty result
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_select_where_text_with_quotes(void) {
+    // Create table with text column
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "quotes_test";
+    create_node.column_count = 2;
+    create_node.columns = malloc(2 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "name";
+    create_node.columns[1].type = TYPE_TEXT;
+    create_node.columns[1].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert row with simple text
+    InsertNode insert_node;
+    insert_node.type = AST_INSERT;
+    insert_node.table_name = "quotes_test";
+    insert_node.columns = NULL;
+    insert_node.column_count = 0;
+    insert_node.value_count = 2;
+    insert_node.values = malloc(2 * sizeof(Value*));
+    insert_node.values[0] = value_create_integer(1);
+    insert_node.values[1] = value_create_text("O'Brien");  // Text with quote
+
+    ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, insert_result->status);
+    execute_result_free(insert_result);
+    value_free(insert_node.values[0]);
+    value_free(insert_node.values[1]);
+    free(insert_node.values);
+
+    // SELECT * FROM quotes_test WHERE name = "O'Brien"
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("O'Brien"))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "quotes_test";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->result_set->row_count);
+    TEST_ASSERT_EQUAL_STRING("O'Brien", result->result_set->rows[0][1]->data.text_value);
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+void test_select_where_all_rows_match(void) {
+    create_users_table_with_data();
+
+    // SELECT * FROM users WHERE age > 0 (all rows match)
+    ASTNode* where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(0))
+    );
+
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&select_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(3, result->result_set->row_count);  // All 3 users match
+
+    ast_free(where);
+    execute_result_free(result);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -1914,6 +2031,11 @@ int main(void) {
     RUN_TEST(test_select_with_where_filter);
     RUN_TEST(test_update_with_complex_where);
     RUN_TEST(test_delete_with_complex_where);
+
+    /* WHERE Clause Evaluator Tests - Additional Edge Cases (P3.6/P3.8) */
+    RUN_TEST(test_select_where_valid_but_no_match);
+    RUN_TEST(test_select_where_text_with_quotes);
+    RUN_TEST(test_select_where_all_rows_match);
 
     return UNITY_END();
 }

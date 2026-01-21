@@ -12,10 +12,8 @@
 
 **결과**:
 - 원래 Task 수: 20개
-- 실제 Task 수: 16개 (P3.6~P3.9가 P3.5에 통합)
-- 완료된 Task: P3.1 ~ P3.5 (5/16, 31.25%)
-
-아래 문서에서 P3.6~P3.9는 참고용으로 유지되며, "✅ P3.5에 통합됨" 표시가 되어 있습니다.
+- 실제 Task 수: 12개 (P3.6~P3.9가 P3.5에 통합되어 제거됨)
+- 완료된 Task: P3.1 ~ P3.5 (5/12, 41.67%)
 
 ---
 
@@ -260,7 +258,7 @@
 
 ---
 
-### Task P3.5: WHERE Clause Evaluator (통합: P3.5~P3.9)
+### Task P3.5: WHERE Clause Evaluator (통합: P3.6~P3.9)
 **Description**: WHERE 절 평가 엔진 (Condition Evaluator + Logical Operators + Type Checking + Tests 통합)
 
 **Note**: 실제 구현에서 P3.5는 P3.6~P3.9의 내용을 모두 포함하여 완전한 WHERE 평가기로 구현되었습니다.
@@ -362,269 +360,9 @@
 
 ---
 
-## Task Category 2: WHERE Evaluation Engine
+## Task Category 2: SELECT with WHERE
 
-**Note**: P3.6~P3.9는 실제 구현에서 P3.5로 통합되었습니다. 아래 섹션은 참고용으로 유지합니다.
-
----
-
-### Task P3.6: Condition Evaluator ✅ (P3.5에 통합됨)
-**Description**: WHERE 조건 평가 엔진
-
-**Status**: ✅ **P3.5에 통합 구현 완료**
-
-**Test Implementation**:
-- Create `tests/test_evaluator.c`
-- Test INTEGER comparisons:
-  - Equality: `10 = 10` → true, `10 = 20` → false
-  - Inequality: `10 != 20` → true
-  - Less than: `5 < 10` → true
-  - Greater than: `15 > 10` → true
-  - Less equal: `10 <= 10` → true, `5 <= 10` → true
-  - Greater equal: `10 >= 10` → true, `15 >= 10` → true
-- Test TEXT comparisons:
-  - Equality: `'Alice' = 'Alice'` → true
-  - Inequality: `'Alice' != 'Bob'` → true
-  - Lexicographic: `'Alice' < 'Bob'` → true
-- Test with actual Row data
-
-**Implementation Details**:
-- Create `include/evaluator.h`
-- Create `src/evaluator.c`
-- Define evaluator interface:
-  ```c
-  bool evaluate_where_clause(ASTNode* where, Row* row, TableSchema* schema);
-  bool evaluate_condition(ASTNode* condition, Row* row, TableSchema* schema);
-  Value* get_operand_value(ASTNode* operand, Row* row, TableSchema* schema);
-  ```
-- Implement `evaluate_condition()`:
-  - Extract left and right operand values
-  - Apply comparison operator
-  - Return true/false
-- Implement INTEGER comparison:
-  - All operators: =, !=, <, >, <=, >=
-  - Direct integer comparison
-- Implement TEXT comparison:
-  - Use `strcmp()` for all operators
-  - `=` → strcmp == 0
-  - `<` → strcmp < 0
-  - etc.
-- Implement `get_operand_value()`:
-  - If operand is column: lookup in row using schema
-  - If operand is literal: return literal value
-- Error handling:
-  - Column not found in schema
-  - NULL values (future enhancement)
-
-**Files to Create**:
-- `include/evaluator.h`
-- `src/evaluator.c`
-- `tests/test_evaluator.c`
-
-**Dependencies**: P3.5, P2.12 (Row Serialization)
-
-**Acceptance Criteria**:
-- [ ] INTEGER comparisons work for all operators
-- [ ] TEXT comparisons work for all operators
-- [ ] Can evaluate conditions against Row data
-- [ ] Column values extracted correctly from Row
-- [ ] Literal values handled correctly
-- [ ] All tests pass
-- [ ] No memory leaks
-
-**Git Tag**: `P3.6-Condition-Evaluator`
-
-**Complexity**: Medium
-
----
-
-### Task P3.7: Logical Operator Evaluation ✅ (P3.5에 통합됨)
-**Description**: AND/OR 논리 연산자 평가
-
-**Status**: ✅ **P3.5에 통합 구현 완료**
-
-**Test Implementation**:
-- Update `tests/test_evaluator.c`
-- Test AND evaluation:
-  - `true AND true` → true
-  - `true AND false` → false
-  - `false AND true` → false
-  - `false AND false` → false
-- Test OR evaluation:
-  - `true OR true` → true
-  - `true OR false` → true
-  - `false OR true` → true
-  - `false OR false` → false
-- Test complex expressions:
-  - `(age > 18) AND (name = 'Alice')`
-  - `(age < 18) OR (age > 65)`
-  - `(a = 1) AND (b = 2) OR (c = 3)`
-- Test short-circuit evaluation (optimization)
-
-**Implementation Details**:
-- Update `src/evaluator.c`
-- Implement `evaluate_logical_op()`:
-  ```c
-  bool evaluate_logical_op(ASTNode* logical_op, Row* row, TableSchema* schema) {
-      bool left = evaluate_where_clause(logical_op->logical_op.left_condition, row, schema);
-
-      if (logical_op->logical_op.operator == TOKEN_AND) {
-          if (!left) return false;  // Short-circuit
-          return evaluate_where_clause(logical_op->logical_op.right_condition, row, schema);
-      } else if (logical_op->logical_op.operator == TOKEN_OR) {
-          if (left) return true;  // Short-circuit
-          return evaluate_where_clause(logical_op->logical_op.right_condition, row, schema);
-      }
-
-      return false;
-  }
-  ```
-- Implement short-circuit evaluation:
-  - AND: if left is false, don't evaluate right
-  - OR: if left is true, don't evaluate right
-  - Performance optimization
-- Update `evaluate_where_clause()`:
-  - Dispatch to `evaluate_condition()` or `evaluate_logical_op()`
-- Handle nested logical operators (recursive evaluation)
-
-**Files to Create**:
-- Update `src/evaluator.c`
-- Update `tests/test_evaluator.c`
-
-**Dependencies**: P3.6
-
-**Acceptance Criteria**:
-- [ ] AND operator works correctly
-- [ ] OR operator works correctly
-- [ ] Short-circuit evaluation implemented
-- [ ] Nested logical operators handled
-- [ ] Complex expressions evaluated correctly
-- [ ] All tests pass
-
-**Git Tag**: `P3.7-Logical-Operator-Evaluation`
-
-**Complexity**: Easy
-
----
-
-### Task P3.8: Type Checking in WHERE ✅ (P3.5에 통합됨)
-**Description**: WHERE 절 타입 검증
-
-**Status**: ✅ **P3.5에 통합 구현 완료**
-
-**Test Implementation**:
-- Update `tests/test_evaluator.c`
-- Test type mismatch errors:
-  - `age = 'text'` → error (INTEGER column vs TEXT literal)
-  - `name = 100` → error (TEXT column vs INTEGER literal)
-  - `10 = 'text'` → error (INTEGER vs TEXT literal)
-- Test valid type comparisons:
-  - `age = 20` → OK (INTEGER vs INTEGER)
-  - `name = 'Alice'` → OK (TEXT vs TEXT)
-
-**Implementation Details**:
-- Update `src/evaluator.c`
-- Add type checking to `evaluate_condition()`:
-  ```c
-  Value* left = get_operand_value(condition->condition.left_operand, row, schema);
-  Value* right = get_operand_value(condition->condition.right_operand, row, schema);
-
-  // Type checking
-  if (left->type != right->type) {
-      fprintf(stderr, "Error: Type mismatch in WHERE clause\n");
-      return false;
-  }
-  ```
-- Define Value structure with type information:
-  ```c
-  typedef struct {
-      DataType type;  // INTEGER or TEXT
-      union {
-          int64_t integer_value;
-          char* text_value;
-      };
-  } Value;
-  ```
-- Update `get_operand_value()` to include type info
-- Provide clear error messages:
-  - "Type mismatch: cannot compare INTEGER with TEXT"
-  - Include column name and values in error
-
-**Files to Create**:
-- Update `src/evaluator.c`
-- Update `include/evaluator.h` (Value struct)
-- Update `tests/test_evaluator.c`
-
-**Dependencies**: P3.7
-
-**Acceptance Criteria**:
-- [ ] Type mismatches detected
-- [ ] Clear error messages provided
-- [ ] Valid type comparisons work
-- [ ] Both INTEGER and TEXT types checked
-- [ ] All tests pass
-
-**Git Tag**: `P3.8-WHERE-Type-Checking`
-
-**Complexity**: Medium
-
----
-
-### Task P3.9: Evaluator Tests ✅ (P3.5에 통합됨)
-**Description**: Evaluator 종합 테스트
-
-**Status**: ✅ **P3.5에 통합 구현 완료**
-
-**Test Implementation**:
-- Update `tests/test_evaluator.c`
-- Comprehensive evaluator test suite:
-  - `test_evaluate_condition_integer()` - all INTEGER operators
-  - `test_evaluate_condition_text()` - all TEXT operators
-  - `test_evaluate_logical_ops()` - AND/OR combinations
-  - `test_evaluate_complex_expressions()` - nested conditions
-  - `test_evaluate_type_mismatch_error()` - type errors
-  - `test_evaluate_with_row_data()` - full integration
-- Test edge cases:
-  - Empty string comparisons
-  - Large integer values
-  - Special characters in TEXT
-- Performance tests:
-  - Evaluate 1000+ rows with WHERE
-  - Verify short-circuit optimization
-
-**Implementation Details**:
-- Create comprehensive test data:
-  - Sample TableSchema with INTEGER and TEXT columns
-  - Sample Row instances with various data
-- Test all comparison operators on both types
-- Test all logical operator combinations
-- Verify AST traversal is correct
-- Measure evaluation performance
-- Check memory management (no leaks in repeated evaluations)
-
-**Files to Create**:
-- Update `tests/test_evaluator.c`
-
-**Dependencies**: P3.8
-
-**Acceptance Criteria**:
-- [ ] 20+ evaluator tests implemented
-- [ ] All operators tested thoroughly
-- [ ] Edge cases covered
-- [ ] Integration with Row/Schema verified
-- [ ] Performance acceptable
-- [ ] No memory leaks
-- [ ] All tests pass
-
-**Git Tag**: `P3.9-Evaluator-Tests`
-
-**Complexity**: Medium
-
----
-
-## Task Category 3: SELECT with WHERE
-
-### Task P3.10: execute_select with WHERE
+### Task P3.6: execute_select with WHERE
 **Description**: SELECT에 WHERE 필터링 통합
 
 **Test Implementation**:
@@ -684,7 +422,7 @@
 - Update `src/parser_korean.c` (parse WHERE in SELECT)
 - Update `tests/test_executor.c`
 
-**Dependencies**: P3.9
+**Dependencies**: P3.5
 
 **Acceptance Criteria**:
 - [ ] SELECT with WHERE filters rows correctly
@@ -693,13 +431,13 @@
 - [ ] Performance acceptable (no duplicate scans)
 - [ ] All tests pass
 
-**Git Tag**: `P3.10-SELECT-WHERE-Integration`
+**Git Tag**: `P3.6-SELECT-WHERE-Integration`
 
 **Complexity**: Medium
 
 ---
 
-### Task P3.11: SELECT WHERE Integration Tests
+### Task P3.7: SELECT WHERE Integration Tests
 **Description**: SELECT WHERE 통합 테스트
 
 **Test Implementation**:
@@ -743,7 +481,7 @@
 **Files to Create**:
 - Update `tests/test_executor.c`
 
-**Dependencies**: P3.10
+**Dependencies**: P3.6
 
 **Acceptance Criteria**:
 - [ ] 10+ SELECT WHERE tests pass
@@ -753,13 +491,13 @@
 - [ ] Edge cases handled
 - [ ] All tests pass
 
-**Git Tag**: `P3.11-SELECT-WHERE-Tests`
+**Git Tag**: `P3.7-SELECT-WHERE-Tests`
 
 **Complexity**: Medium
 
 ---
 
-### Task P3.12: SELECT WHERE Edge Cases
+### Task P3.8: SELECT WHERE Edge Cases
 **Description**: SELECT WHERE 엣지 케이스
 
 **Test Implementation**:
@@ -791,7 +529,7 @@
 **Files to Create**:
 - Update `tests/test_executor.c`
 
-**Dependencies**: P3.11
+**Dependencies**: P3.7
 
 **Acceptance Criteria**:
 - [ ] Empty result set handled correctly
@@ -801,15 +539,15 @@
 - [ ] Special characters handled
 - [ ] All tests pass
 
-**Git Tag**: `P3.12-SELECT-WHERE-Edge-Cases`
+**Git Tag**: `P3.8-SELECT-WHERE-Edge-Cases`
 
 **Complexity**: Easy
 
 ---
 
-## Task Category 4: UPDATE/DELETE with WHERE
+## Task Category 3: UPDATE/DELETE with WHERE
 
-### Task P3.13: execute_update with WHERE
+### Task P3.9: execute_update with WHERE
 **Description**: UPDATE에 WHERE 필터링 통합
 
 **Test Implementation**:
@@ -869,7 +607,7 @@
 - Update `src/parser_korean.c`
 - Update `tests/test_executor.c`
 
-**Dependencies**: P3.12
+**Dependencies**: P3.8
 
 **Acceptance Criteria**:
 - [ ] UPDATE with WHERE updates only matching rows
@@ -878,13 +616,13 @@
 - [ ] Non-matching rows unchanged
 - [ ] All tests pass
 
-**Git Tag**: `P3.13-UPDATE-WHERE-Integration`
+**Git Tag**: `P3.9-UPDATE-WHERE-Integration`
 
 **Complexity**: Medium
 
 ---
 
-### Task P3.14: execute_delete with WHERE
+### Task P3.10: execute_delete with WHERE
 **Description**: DELETE에 WHERE 필터링 통합
 
 **Test Implementation**:
@@ -952,7 +690,7 @@
 - Update `src/parser_korean.c`
 - Update `tests/test_executor.c`
 
-**Dependencies**: P3.13
+**Dependencies**: P3.9
 
 **Acceptance Criteria**:
 - [ ] DELETE with WHERE deletes only matching rows
@@ -962,13 +700,13 @@
 - [ ] No cursor invalidation issues
 - [ ] All tests pass
 
-**Git Tag**: `P3.14-DELETE-WHERE-Integration`
+**Git Tag**: `P3.10-DELETE-WHERE-Integration`
 
 **Complexity**: Medium
 
 ---
 
-### Task P3.15: UPDATE/DELETE WHERE Tests
+### Task P3.11: UPDATE/DELETE WHERE Tests
 **Description**: UPDATE/DELETE WHERE 테스트
 
 **Test Implementation**:
@@ -1012,7 +750,7 @@
 **Files to Create**:
 - Update `tests/test_executor.c`
 
-**Dependencies**: P3.14
+**Dependencies**: P3.10
 
 **Acceptance Criteria**:
 - [ ] 10+ UPDATE WHERE tests pass
@@ -1022,13 +760,13 @@
 - [ ] Data integrity maintained
 - [ ] All tests pass
 
-**Git Tag**: `P3.15-UPDATE-DELETE-WHERE-Tests`
+**Git Tag**: `P3.11-UPDATE-DELETE-WHERE-Tests`
 
 **Complexity**: Medium
 
 ---
 
-### Task P3.16: UPDATE/DELETE WHERE Edge Cases
+### Task P3.12: UPDATE/DELETE WHERE Edge Cases
 **Description**: UPDATE/DELETE WHERE 엣지 케이스
 
 **Test Implementation**:
@@ -1060,7 +798,7 @@
 **Files to Create**:
 - Update `tests/test_executor.c`
 
-**Dependencies**: P3.15
+**Dependencies**: P3.11
 
 **Acceptance Criteria**:
 - [ ] Zero rows affected handled
@@ -1071,15 +809,15 @@
 - [ ] No memory leaks
 - [ ] All tests pass
 
-**Git Tag**: `P3.16-UPDATE-DELETE-WHERE-Edge-Cases`
+**Git Tag**: `P3.12-UPDATE-DELETE-WHERE-Edge-Cases`
 
 **Complexity**: Easy
 
 ---
 
-## Task Category 5: Integration & Documentation
+## Task Category 4: Integration & Documentation
 
-### Task P3.17: REPL WHERE Support
+### Task P3.13: REPL WHERE Support
 **Description**: REPL에서 WHERE 쿼리 지원
 
 **Test Implementation**:
@@ -1119,7 +857,7 @@
 - Update `src/repl.c`
 - Update `tests/test_repl.c`
 
-**Dependencies**: P3.16
+**Dependencies**: P3.12
 
 **Acceptance Criteria**:
 - [ ] WHERE queries execute in REPL
@@ -1129,13 +867,13 @@
 - [ ] Error messages clear
 - [ ] All tests pass
 
-**Git Tag**: `P3.17-REPL-WHERE-Support`
+**Git Tag**: `P3.13-REPL-WHERE-Support`
 
 **Complexity**: Easy
 
 ---
 
-### Task P3.18: Phase 3 Integration Tests
+### Task P3.14: Phase 3 Integration Tests
 **Description**: Phase 3 end-to-end 통합 테스트
 
 **Test Implementation**:
@@ -1176,7 +914,7 @@
 **Files to Create**:
 - `tests/test_phase3_integration.c`
 
-**Dependencies**: P3.17
+**Dependencies**: P3.13
 
 **Acceptance Criteria**:
 - [ ] 15-20 integration tests implemented
@@ -1187,13 +925,13 @@
 - [ ] No memory leaks
 - [ ] All tests pass
 
-**Git Tag**: `P3.18-Phase3-Integration-Tests`
+**Git Tag**: `P3.14-Phase3-Integration-Tests`
 
 **Complexity**: High
 
 ---
 
-### Task P3.19: Performance Tests
+### Task P3.15: Performance Tests
 **Description**: WHERE 절 성능 테스트
 
 **Test Implementation**:
@@ -1234,7 +972,7 @@
 - Update `tests/test_phase3_integration.c`
 - Create `docs/phase3/performance.md` (benchmark results)
 
-**Dependencies**: P3.18
+**Dependencies**: P3.14
 
 **Acceptance Criteria**:
 - [ ] Performance tests implemented
@@ -1245,13 +983,13 @@
 - [ ] Results documented
 - [ ] All tests pass
 
-**Git Tag**: `P3.19-WHERE-Performance-Tests`
+**Git Tag**: `P3.15-WHERE-Performance-Tests`
 
 **Complexity**: Medium
 
 ---
 
-### Task P3.20: Documentation
+### Task P3.16: Documentation
 **Description**: Phase 3 문서화
 
 **Test Implementation**:
@@ -1261,7 +999,7 @@
 - Create documentation for each task:
   - `docs/phase3/P3.1.md` - WHERE Keyword Tokenization
   - `docs/phase3/P3.2.md` - WHERE AST Nodes
-  - ... (all 20 tasks)
+  - ... (all 12 tasks)
 - Document WHERE clause design:
   - AST structure
   - Evaluation algorithm
@@ -1287,22 +1025,22 @@
   - Update feature list
 
 **Files to Create**:
-- `docs/phase3/P3.1.md` through `docs/phase3/P3.20.md`
+- `docs/phase3/P3.1.md` through `docs/phase3/P3.16.md`
 - `docs/phase3/where_clause_design.md`
 - `docs/phase3/usage_guide.md`
 - Update `README.md`
 
-**Dependencies**: P3.19
+**Dependencies**: P3.15
 
 **Acceptance Criteria**:
-- [ ] All 20 tasks documented in Korean
+- [ ] All 12 tasks documented in Korean
 - [ ] Design decisions explained
 - [ ] Code examples included
 - [ ] Usage guide complete
 - [ ] README updated
 - [ ] Documentation clear and helpful
 
-**Git Tag**: `P3.20-Phase3-Documentation`
+**Git Tag**: `P3.16-Phase3-Documentation`
 
 **Complexity**: Medium
 
@@ -1310,34 +1048,34 @@
 
 ## Task Summary
 
-### Total Tasks: 16 (원래 20개, P3.6~P3.9가 P3.5에 통합됨)
+### Total Tasks: 12 tasks (P3.1~P3.5 parsing/evaluation, P3.6~P3.16 integration/testing)
 
 **By Complexity**:
-- Easy: 3 tasks (P3.1, P3.2, P3.12, P3.16, P3.17)
-- Medium: 11 tasks (P3.3, P3.4, P3.10, P3.11, P3.13, P3.14, P3.15, P3.19, P3.20)
-- High: 2 tasks (P3.5-통합, P3.18)
+- Easy: 3 tasks (P3.1, P3.2, P3.8, P3.12, P3.13)
+- Medium: 7 tasks (P3.3, P3.4, P3.6, P3.7, P3.9, P3.10, P3.11, P3.15, P3.16)
+- High: 2 tasks (P3.5-통합, P3.14)
 
 **By Category**:
-- WHERE Clause Parsing: 5 tasks (P3.1 - P3.5)
+- WHERE Clause Parsing: 5 tasks (P3.1 - P3.5) ✅
   - P3.1: Tokenization ✅
   - P3.2: AST Nodes ✅
   - P3.3: English Parser ✅
   - P3.4: Korean Parser ✅
-  - P3.5: Evaluator (P3.6~P3.9 통합) ✅
-- SELECT with WHERE: 3 tasks (P3.10 - P3.12)
-- UPDATE/DELETE with WHERE: 4 tasks (P3.13 - P3.16)
-- Integration & Documentation: 4 tasks (P3.17 - P3.20)
+  - P3.5: Evaluator (통합) ✅
+- SELECT with WHERE: 3 tasks (P3.6 - P3.8)
+- UPDATE/DELETE with WHERE: 4 tasks (P3.9 - P3.12)
+- Integration & Documentation: 4 tasks (P3.13 - P3.16)
 
-**Completed**: 5/16 tasks (31.25%)
+**Completed**: 5/12 tasks (41.67%)
 - ✅ P3.1: WHERE Keyword Tokenization
 - ✅ P3.2: AST Nodes for WHERE Clause
 - ✅ P3.3: Parser - WHERE Clause (English)
 - ✅ P3.4: Parser - WHERE Clause (Korean)
 - ✅ P3.5: WHERE Clause Evaluator (통합: P3.6~P3.9 포함)
 
-**Remaining**: 11/16 tasks
+**Remaining**: 7/12 tasks
 
-**Estimated Time**: 45-60 hours
+**Estimated Time**: 30-40 hours
 
 ---
 
@@ -1357,24 +1095,24 @@
      - 27+ comprehensive tests
 
 ### 🔄 Phase 2: SELECT Integration (진행 예정)
-2. **P3.10 → P3.12**: Complete SELECT with WHERE
-   - P3.10: Add WHERE to SELECT (기본 통합 완료, 테스트 보강 필요)
-   - P3.11: Comprehensive SELECT WHERE integration tests
-   - P3.12: SELECT WHERE edge cases
+2. **P3.6 → P3.8**: Complete SELECT with WHERE
+   - P3.6: Add WHERE to SELECT (기본 통합 완료, 테스트 보강 필요)
+   - P3.7: Comprehensive SELECT WHERE integration tests
+   - P3.8: SELECT WHERE edge cases
 
 ### 🔄 Phase 3: UPDATE/DELETE Integration (진행 예정)
-3. **P3.13 → P3.16**: Complete DML support
-   - P3.13: Add WHERE to UPDATE (기본 통합 완료, 테스트 보강 필요)
-   - P3.14: Add WHERE to DELETE (기본 통합 완료, 테스트 보강 필요)
-   - P3.15: Comprehensive UPDATE/DELETE WHERE tests
-   - P3.16: UPDATE/DELETE WHERE edge cases
+3. **P3.9 → P3.12**: Complete DML support
+   - P3.9: Add WHERE to UPDATE (기본 통합 완료, 테스트 보강 필요)
+   - P3.10: Add WHERE to DELETE (기본 통합 완료, 테스트 보강 필요)
+   - P3.11: Comprehensive UPDATE/DELETE WHERE tests
+   - P3.12: UPDATE/DELETE WHERE edge cases
 
 ### 🔄 Phase 4: Final Integration (진행 예정)
-4. **P3.17 → P3.20**: Polish and document
-   - P3.17: REPL support (검증 필요)
-   - P3.18: End-to-end integration tests
-   - P3.19: Performance tests
-   - P3.20: Documentation (P3.1~P3.5 완료)
+4. **P3.13 → P3.16**: Polish and document
+   - P3.13: REPL support (검증 필요)
+   - P3.14: End-to-end integration tests
+   - P3.15: Performance tests
+   - P3.16: Documentation (P3.1~P3.5 완료)
 
 ---
 
@@ -1404,7 +1142,7 @@
 
 ### Documentation
 - [x] P3.1~P3.5 documented in Korean ✅
-- [ ] P3.10~P3.20 documentation
+- [ ] P3.6~P3.16 documentation
 - [ ] Usage guide complete
 - [ ] README updated with WHERE examples
 
