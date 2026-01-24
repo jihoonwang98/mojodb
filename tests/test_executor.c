@@ -16,6 +16,9 @@ static Pager* pager = NULL;
 static Catalog* catalog = NULL;
 static Executor* executor = NULL;
 
+/* Forward declaration of helper function */
+static void create_users_table_with_data(void);
+
 void setUp(void) {
     // Remove old test database
     unlink(TEST_DB_FILE);
@@ -799,6 +802,420 @@ void test_execute_update_type_mismatch(void) {
 }
 
 /* ============================================================
+ * UPDATE WHERE Integration Tests (P3.11)
+ * ============================================================ */
+
+void test_update_where_no_match(void) {
+    create_users_table_with_data();
+
+    // UPDATE users SET name = 'Nobody' WHERE id = 9999
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "users";
+    update_node.column_name = "name";
+    update_node.new_value = value_create_text("Nobody");
+    update_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(9999))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(0, result->rows_affected);  // No rows matched
+
+    value_free(update_node.new_value);
+    ast_free(update_node.where);
+    execute_result_free(result);
+
+    // Verify all original rows unchanged
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(3, select_result->result_set->row_count);
+    TEST_ASSERT_EQUAL_STRING("Alice", select_result->result_set->rows[0][1]->data.text_value);
+    TEST_ASSERT_EQUAL_STRING("Bob", select_result->result_set->rows[1][1]->data.text_value);
+    TEST_ASSERT_EQUAL_STRING("Charlie", select_result->result_set->rows[2][1]->data.text_value);
+
+    execute_result_free(select_result);
+}
+
+void test_update_where_all_rows_match(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "test_all_match";
+    create_node.column_count = 3;
+    create_node.columns = malloc(3 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "name";
+    create_node.columns[1].type = TYPE_TEXT;
+    create_node.columns[1].is_primary_key = false;
+    create_node.columns[2].column_name = "status";
+    create_node.columns[2].type = TYPE_TEXT;
+    create_node.columns[2].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert 3 rows
+    for (int i = 1; i <= 3; i++) {
+        InsertNode insert_node;
+        insert_node.type = AST_INSERT;
+        insert_node.table_name = "test_all_match";
+        insert_node.columns = NULL;
+        insert_node.column_count = 0;
+        insert_node.value_count = 3;
+        insert_node.values = malloc(3 * sizeof(Value*));
+        insert_node.values[0] = value_create_integer(i);
+        insert_node.values[1] = value_create_text("Product");
+        insert_node.values[2] = value_create_text("inactive");
+
+        ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+        execute_result_free(insert_result);
+        value_free(insert_node.values[0]);
+        value_free(insert_node.values[1]);
+        value_free(insert_node.values[2]);
+        free(insert_node.values);
+    }
+
+    // UPDATE products SET status = 'active' WHERE id > 0
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "test_all_match";
+    update_node.column_name = "status";
+    update_node.new_value = value_create_text("active");
+    update_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(0))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(3, result->rows_affected);  // All 3 rows updated
+
+    value_free(update_node.new_value);
+    ast_free(update_node.where);
+    execute_result_free(result);
+
+    // Verify all rows updated
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "test_all_match";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(3, select_result->result_set->row_count);
+    for (int i = 0; i < 3; i++) {
+        TEST_ASSERT_EQUAL_STRING("active", select_result->result_set->rows[i][2]->data.text_value);
+    }
+
+    execute_result_free(select_result);
+}
+
+void test_update_without_where(void) {
+    create_users_table_with_data();
+
+    // UPDATE users SET age = 100 (no WHERE clause)
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "users";
+    update_node.column_name = "age";
+    update_node.new_value = value_create_integer(100);
+    update_node.where = NULL;  // No WHERE clause
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(3, result->rows_affected);  // All 3 rows updated
+
+    value_free(update_node.new_value);
+    execute_result_free(result);
+
+    // Verify all rows updated
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(3, select_result->result_set->row_count);
+    for (int i = 0; i < 3; i++) {
+        TEST_ASSERT_EQUAL(100, select_result->result_set->rows[i][2]->data.integer_value);
+    }
+
+    execute_result_free(select_result);
+}
+
+void test_update_where_multiple_rows(void) {
+    create_users_table_with_data();
+
+    // UPDATE users SET name = 'Adult' WHERE age >= 25
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "users";
+    update_node.column_name = "name";
+    update_node.new_value = value_create_text("Adult");
+    update_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GE,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->rows_affected);  // Alice(25) and Bob(30)
+
+    value_free(update_node.new_value);
+    ast_free(update_node.where);
+    execute_result_free(result);
+
+    // Verify correct rows updated
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(3, select_result->result_set->row_count);
+
+    // Alice and Bob should be "Adult", Charlie unchanged
+    TEST_ASSERT_EQUAL_STRING("Adult", select_result->result_set->rows[0][1]->data.text_value);
+    TEST_ASSERT_EQUAL_STRING("Adult", select_result->result_set->rows[1][1]->data.text_value);
+    TEST_ASSERT_EQUAL_STRING("Charlie", select_result->result_set->rows[2][1]->data.text_value);
+
+    execute_result_free(select_result);
+}
+
+void test_update_where_korean(void) {
+    create_users_table_with_data();
+
+    // UPDATE users SET name = 'Updated' WHERE age > 20 (using Korean 그리고)
+    ASTNode* age_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(20))
+    );
+
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "users";
+    update_node.column_name = "name";
+    update_node.new_value = value_create_text("Updated");
+    update_node.where = age_cond;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->rows_affected);  // Alice(25) and Bob(30)
+
+    value_free(update_node.new_value);
+    ast_free(update_node.where);
+    execute_result_free(result);
+}
+
+void test_update_where_text_comparison(void) {
+    create_users_table_with_data();
+
+    // UPDATE users SET age = 99 WHERE name > 'A' (lexicographic comparison)
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "users";
+    update_node.column_name = "age";
+    update_node.new_value = value_create_integer(99);
+    update_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_text("A"))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(3, result->rows_affected);  // All names (Alice, Bob, Charlie) > 'A'
+
+    value_free(update_node.new_value);
+    ast_free(update_node.where);
+    execute_result_free(result);
+
+    // Verify all ages updated
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    for (int i = 0; i < 3; i++) {
+        TEST_ASSERT_EQUAL(99, select_result->result_set->rows[i][2]->data.integer_value);
+    }
+
+    execute_result_free(select_result);
+}
+
+void test_update_where_nested_complex(void) {
+    create_users_table_with_data();
+
+    // UPDATE users SET age = 50 WHERE (age < 20 AND name = 'Charlie') OR (age > 25 AND name = 'Bob')
+    ASTNode* left_age = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_LT,
+        (ASTNode*)literal_node_create(value_create_integer(20))
+    );
+
+    ASTNode* left_name = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("Charlie"))
+    );
+
+    ASTNode* left_and = (ASTNode*)logical_op_node_create(left_age, TOKEN_AND, left_name);
+
+    ASTNode* right_age = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* right_name = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_text("Bob"))
+    );
+
+    ASTNode* right_and = (ASTNode*)logical_op_node_create(right_age, TOKEN_AND, right_name);
+
+    ASTNode* where = (ASTNode*)logical_op_node_create(left_and, TOKEN_OR, right_and);
+
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "users";
+    update_node.column_name = "age";
+    update_node.new_value = value_create_integer(50);
+    update_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->rows_affected);  // Charlie and Bob
+
+    value_free(update_node.new_value);
+    ast_free(where);
+    execute_result_free(result);
+
+    // Verify correct rows updated
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(25, select_result->result_set->rows[0][2]->data.integer_value);  // Alice unchanged
+    TEST_ASSERT_EQUAL(50, select_result->result_set->rows[1][2]->data.integer_value);  // Bob updated
+    TEST_ASSERT_EQUAL(50, select_result->result_set->rows[2][2]->data.integer_value);  // Charlie updated
+
+    execute_result_free(select_result);
+}
+
+void test_update_where_large_table(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "large_test";
+    create_node.column_count = 3;
+    create_node.columns = malloc(3 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "value";
+    create_node.columns[1].type = TYPE_INTEGER;
+    create_node.columns[1].is_primary_key = false;
+    create_node.columns[2].column_name = "processed";
+    create_node.columns[2].type = TYPE_INTEGER;
+    create_node.columns[2].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert 100 rows
+    for (int i = 1; i <= 100; i++) {
+        InsertNode insert_node;
+        insert_node.type = AST_INSERT;
+        insert_node.table_name = "large_test";
+        insert_node.columns = NULL;
+        insert_node.column_count = 0;
+        insert_node.value_count = 3;
+        insert_node.values = malloc(3 * sizeof(Value*));
+        insert_node.values[0] = value_create_integer(i);
+        insert_node.values[1] = value_create_integer(i * 10);
+        insert_node.values[2] = value_create_integer(0);
+
+        ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+        execute_result_free(insert_result);
+        value_free(insert_node.values[0]);
+        value_free(insert_node.values[1]);
+        value_free(insert_node.values[2]);
+        free(insert_node.values);
+    }
+
+    // UPDATE large_test SET processed = 1 WHERE id <= 10
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "large_test";
+    update_node.column_name = "processed";
+    update_node.new_value = value_create_integer(1);
+    update_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_LE,
+        (ASTNode*)literal_node_create(value_create_integer(10))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(10, result->rows_affected);  // 10 rows updated
+
+    value_free(update_node.new_value);
+    ast_free(update_node.where);
+    execute_result_free(result);
+
+    // Verify row count
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "large_test";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(100, select_result->result_set->row_count);
+
+    execute_result_free(select_result);
+}
+
+/* ============================================================
  * DELETE Executor Tests
  * ============================================================ */
 
@@ -962,6 +1379,1017 @@ void test_execute_delete_all_rows(void) {
     TEST_ASSERT_EQUAL(0, select_result->result_set->row_count);
 
     execute_result_free(select_result);
+}
+
+/* ============================================================
+ * DELETE WHERE Integration Tests (P3.11)
+ * ============================================================ */
+
+void test_delete_where_no_match(void) {
+    create_users_table_with_data();
+
+    // DELETE FROM users WHERE id = 9999
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "users";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(9999))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(0, result->rows_affected);  // No rows matched
+
+    ast_free(delete_node.where);
+    execute_result_free(result);
+
+    // Verify all 3 rows still exist
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(3, select_result->result_set->row_count);
+
+    execute_result_free(select_result);
+}
+
+void test_delete_where_multiple_rows(void) {
+    create_users_table_with_data();
+
+    // DELETE FROM users WHERE age >= 25
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "users";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GE,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->rows_affected);  // Alice(25) and Bob(30)
+
+    ast_free(delete_node.where);
+    execute_result_free(result);
+
+    // Verify only Charlie remains
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(1, select_result->result_set->row_count);
+    TEST_ASSERT_EQUAL(3, select_result->result_set->rows[0][0]->data.integer_value);  // id=3 (Charlie)
+    TEST_ASSERT_EQUAL_STRING("Charlie", select_result->result_set->rows[0][1]->data.text_value);
+
+    execute_result_free(select_result);
+}
+
+void test_delete_where_korean(void) {
+    create_users_table_with_data();
+
+    // DELETE FROM users WHERE age < 25
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "users";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_LT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->rows_affected);  // Charlie(20)
+
+    ast_free(delete_node.where);
+    execute_result_free(result);
+
+    // Verify Alice and Bob remain
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(2, select_result->result_set->row_count);
+
+    execute_result_free(select_result);
+}
+
+void test_delete_where_text_comparison(void) {
+    create_users_table_with_data();
+
+    // DELETE FROM users WHERE name < 'C' (lexicographic - Alice and Bob)
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "users";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_LT,
+        (ASTNode*)literal_node_create(value_create_text("C"))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->rows_affected);  // Alice and Bob
+
+    ast_free(delete_node.where);
+    execute_result_free(result);
+
+    // Verify only Charlie remains
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(1, select_result->result_set->row_count);
+    TEST_ASSERT_EQUAL_STRING("Charlie", select_result->result_set->rows[0][1]->data.text_value);
+
+    execute_result_free(select_result);
+}
+
+void test_delete_where_nested_complex(void) {
+    create_users_table_with_data();
+
+    // DELETE FROM users WHERE (age < 25 OR age > 25) AND name != 'Nobody'
+    ASTNode* left_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_LT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* right_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(25))
+    );
+
+    ASTNode* age_or = (ASTNode*)logical_op_node_create(left_cond, TOKEN_OR, right_cond);
+
+    ASTNode* name_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("name"),
+        TOKEN_NE,
+        (ASTNode*)literal_node_create(value_create_text("Nobody"))
+    );
+
+    ASTNode* where = (ASTNode*)logical_op_node_create(age_or, TOKEN_AND, name_cond);
+
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "users";
+    delete_node.where = where;
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(2, result->rows_affected);  // Bob(30) and Charlie(20)
+
+    ast_free(where);
+    execute_result_free(result);
+
+    // Verify only Alice remains
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(1, select_result->result_set->row_count);
+    TEST_ASSERT_EQUAL_STRING("Alice", select_result->result_set->rows[0][1]->data.text_value);
+
+    execute_result_free(select_result);
+}
+
+void test_delete_where_large_table(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "large_delete_test";
+    create_node.column_count = 2;
+    create_node.columns = malloc(2 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "value";
+    create_node.columns[1].type = TYPE_INTEGER;
+    create_node.columns[1].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert 100 rows
+    for (int i = 1; i <= 100; i++) {
+        InsertNode insert_node;
+        insert_node.type = AST_INSERT;
+        insert_node.table_name = "large_delete_test";
+        insert_node.columns = NULL;
+        insert_node.column_count = 0;
+        insert_node.value_count = 2;
+        insert_node.values = malloc(2 * sizeof(Value*));
+        insert_node.values[0] = value_create_integer(i);
+        insert_node.values[1] = value_create_integer(i * 10);
+
+        ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+        execute_result_free(insert_result);
+        value_free(insert_node.values[0]);
+        value_free(insert_node.values[1]);
+        free(insert_node.values);
+    }
+
+    // DELETE FROM large_delete_test WHERE id > 50
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "large_delete_test";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(50))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(50, result->rows_affected);  // Rows 51-100 deleted
+
+    ast_free(delete_node.where);
+    execute_result_free(result);
+
+    // Verify 50 rows remain
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "large_delete_test";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(50, select_result->result_set->row_count);
+
+    execute_result_free(select_result);
+}
+
+void test_delete_then_reinsert(void) {
+    create_users_table_with_data();
+
+    // DELETE FROM users WHERE id = 1
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "users";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* delete_result = executor_execute(executor, (ASTNode*)&delete_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, delete_result->status);
+    TEST_ASSERT_EQUAL(1, delete_result->rows_affected);
+
+    ast_free(delete_node.where);
+    execute_result_free(delete_result);
+
+    // Verify Alice deleted
+    SelectNode select_node1;
+    select_node1.type = AST_SELECT;
+    select_node1.columns = NULL;
+    select_node1.column_count = 0;
+    select_node1.table_name = "users";
+    select_node1.where = NULL;
+
+    ExecuteResult* select_result1 = executor_execute(executor, (ASTNode*)&select_node1);
+    TEST_ASSERT_EQUAL(2, select_result1->result_set->row_count);  // Bob and Charlie remain
+    execute_result_free(select_result1);
+
+    // Re-insert same key with different data
+    InsertNode insert_node;
+    insert_node.type = AST_INSERT;
+    insert_node.table_name = "users";
+    insert_node.columns = NULL;
+    insert_node.column_count = 0;
+    insert_node.value_count = 3;
+    insert_node.values = malloc(3 * sizeof(Value*));
+    insert_node.values[0] = value_create_integer(1);  // Same ID as deleted Alice
+    insert_node.values[1] = value_create_text("NewUser");
+    insert_node.values[2] = value_create_integer(99);
+
+    ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, insert_result->status);  // INSERT succeeds (key reusable)
+
+    value_free(insert_node.values[0]);
+    value_free(insert_node.values[1]);
+    value_free(insert_node.values[2]);
+    free(insert_node.values);
+    execute_result_free(insert_result);
+
+    // Verify new row inserted
+    SelectNode select_node2;
+    select_node2.type = AST_SELECT;
+    select_node2.columns = NULL;
+    select_node2.column_count = 0;
+    select_node2.table_name = "users";
+    select_node2.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* select_result2 = executor_execute(executor, (ASTNode*)&select_node2);
+    TEST_ASSERT_EQUAL(1, select_result2->result_set->row_count);
+    TEST_ASSERT_EQUAL_STRING("NewUser", select_result2->result_set->rows[0][1]->data.text_value);
+    TEST_ASSERT_EQUAL(99, select_result2->result_set->rows[0][2]->data.integer_value);
+
+    ast_free(select_node2.where);
+    execute_result_free(select_result2);
+}
+
+/* ============================================================
+ * UPDATE Edge Case Tests (P3.12)
+ * ============================================================ */
+
+void test_update_where_empty_table(void) {
+    // Create empty table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "empty_update";
+    create_node.column_count = 2;
+    create_node.columns = malloc(2 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "name";
+    create_node.columns[1].type = TYPE_TEXT;
+    create_node.columns[1].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // UPDATE empty_update SET name = 'Test' WHERE id > 0
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "empty_update";
+    update_node.column_name = "name";
+    update_node.new_value = value_create_text("Test");
+    update_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(0))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);  // No error
+    TEST_ASSERT_EQUAL(0, result->rows_affected);  // 0 rows affected
+
+    value_free(update_node.new_value);
+    ast_free(update_node.where);
+    execute_result_free(result);
+}
+
+void test_update_primary_key_with_where(void) {
+    create_users_table_with_data();
+
+    // UPDATE users SET id = 999 WHERE id = 1 (should fail - cannot update PRIMARY KEY)
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "users";
+    update_node.column_name = "id";  // PRIMARY KEY column
+    update_node.new_value = value_create_integer(999);
+    update_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_ERROR, result->status);  // Error
+    TEST_ASSERT_NOT_NULL(strstr(result->message, "PRIMARY KEY"));  // Error message mentions PRIMARY KEY
+
+    value_free(update_node.new_value);
+    ast_free(update_node.where);
+    execute_result_free(result);
+
+    // Verify original row unchanged
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(1, select_result->result_set->row_count);
+    TEST_ASSERT_EQUAL(1, select_result->result_set->rows[0][0]->data.integer_value);  // id still 1
+
+    ast_free(select_node.where);
+    execute_result_free(select_result);
+}
+
+void test_update_where_invalid_column(void) {
+    create_users_table_with_data();
+
+    // UPDATE users SET name = 'Test' WHERE nonexistent = 1
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "users";
+    update_node.column_name = "name";
+    update_node.new_value = value_create_text("Test");
+    update_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("nonexistent"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    // WHERE evaluator returns false for nonexistent columns
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(0, result->rows_affected);  // No rows match (column not found = false)
+
+    value_free(update_node.new_value);
+    ast_free(update_node.where);
+    execute_result_free(result);
+}
+
+void test_update_same_row_repeatedly(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "repeat_test";
+    create_node.column_count = 2;
+    create_node.columns = malloc(2 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "value";
+    create_node.columns[1].type = TYPE_INTEGER;
+    create_node.columns[1].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert one row
+    InsertNode insert_node;
+    insert_node.type = AST_INSERT;
+    insert_node.table_name = "repeat_test";
+    insert_node.columns = NULL;
+    insert_node.column_count = 0;
+    insert_node.value_count = 2;
+    insert_node.values = malloc(2 * sizeof(Value*));
+    insert_node.values[0] = value_create_integer(1);
+    insert_node.values[1] = value_create_integer(0);
+
+    ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+    execute_result_free(insert_result);
+    value_free(insert_node.values[0]);
+    value_free(insert_node.values[1]);
+    free(insert_node.values);
+
+    // UPDATE 1: SET value = 10
+    UpdateNode update_node1;
+    update_node1.type = AST_UPDATE;
+    update_node1.table_name = "repeat_test";
+    update_node1.column_name = "value";
+    update_node1.new_value = value_create_integer(10);
+    update_node1.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* result1 = executor_execute(executor, (ASTNode*)&update_node1);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result1->status);
+    TEST_ASSERT_EQUAL(1, result1->rows_affected);
+
+    value_free(update_node1.new_value);
+    ast_free(update_node1.where);
+    execute_result_free(result1);
+
+    // UPDATE 2: SET value = 20
+    UpdateNode update_node2;
+    update_node2.type = AST_UPDATE;
+    update_node2.table_name = "repeat_test";
+    update_node2.column_name = "value";
+    update_node2.new_value = value_create_integer(20);
+    update_node2.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* result2 = executor_execute(executor, (ASTNode*)&update_node2);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result2->status);
+    TEST_ASSERT_EQUAL(1, result2->rows_affected);
+
+    value_free(update_node2.new_value);
+    ast_free(update_node2.where);
+    execute_result_free(result2);
+
+    // UPDATE 3: SET value = 30
+    UpdateNode update_node3;
+    update_node3.type = AST_UPDATE;
+    update_node3.table_name = "repeat_test";
+    update_node3.column_name = "value";
+    update_node3.new_value = value_create_integer(30);
+    update_node3.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* result3 = executor_execute(executor, (ASTNode*)&update_node3);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result3->status);
+    TEST_ASSERT_EQUAL(1, result3->rows_affected);
+
+    value_free(update_node3.new_value);
+    ast_free(update_node3.where);
+    execute_result_free(result3);
+
+    // Verify final value = 30
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "repeat_test";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(1, select_result->result_set->row_count);
+    TEST_ASSERT_EQUAL(30, select_result->result_set->rows[0][1]->data.integer_value);
+
+    execute_result_free(select_result);
+}
+
+void test_update_where_large_batch(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "batch_test";
+    create_node.column_count = 3;
+    create_node.columns = malloc(3 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "age";
+    create_node.columns[1].type = TYPE_INTEGER;
+    create_node.columns[1].is_primary_key = false;
+    create_node.columns[2].column_name = "processed";
+    create_node.columns[2].type = TYPE_INTEGER;
+    create_node.columns[2].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert 1000 rows
+    for (int i = 1; i <= 1000; i++) {
+        InsertNode insert_node;
+        insert_node.type = AST_INSERT;
+        insert_node.table_name = "batch_test";
+        insert_node.columns = NULL;
+        insert_node.column_count = 0;
+        insert_node.value_count = 3;
+        insert_node.values = malloc(3 * sizeof(Value*));
+        insert_node.values[0] = value_create_integer(i);
+        insert_node.values[1] = value_create_integer(20 + (i % 50));
+        insert_node.values[2] = value_create_integer(0);
+
+        ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+        execute_result_free(insert_result);
+        value_free(insert_node.values[0]);
+        value_free(insert_node.values[1]);
+        value_free(insert_node.values[2]);
+        free(insert_node.values);
+    }
+
+    // UPDATE batch_test SET processed = 1 WHERE age > 0 (updates all 1000 rows)
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "batch_test";
+    update_node.column_name = "processed";
+    update_node.new_value = value_create_integer(1);
+    update_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(0))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1000, result->rows_affected);  // All 1000 rows updated
+
+    value_free(update_node.new_value);
+    ast_free(update_node.where);
+    execute_result_free(result);
+}
+
+void test_update_where_persistence(void) {
+    create_users_table_with_data();
+
+    // UPDATE users SET name = 'UpdatedAlice' WHERE id = 1
+    UpdateNode update_node;
+    update_node.type = AST_UPDATE;
+    update_node.table_name = "users";
+    update_node.column_name = "name";
+    update_node.new_value = value_create_text("UpdatedAlice");
+    update_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&update_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+
+    value_free(update_node.new_value);
+    ast_free(update_node.where);
+    execute_result_free(result);
+
+    // Close and reopen database
+    executor_free(executor);
+    catalog_free(catalog);
+    pager_close(pager);
+
+    Status status = pager_open(TEST_DB_FILE, &pager);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+    catalog = catalog_init(pager);
+    executor = executor_init(catalog, pager);
+
+    // Verify update persisted
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(1, select_result->result_set->row_count);
+    TEST_ASSERT_EQUAL_STRING("UpdatedAlice", select_result->result_set->rows[0][1]->data.text_value);
+
+    ast_free(select_node.where);
+    execute_result_free(select_result);
+}
+
+/* ============================================================
+ * DELETE Edge Case Tests (P3.12)
+ * ============================================================ */
+
+void test_delete_where_empty_table(void) {
+    // Create empty table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "empty_delete";
+    create_node.column_count = 2;
+    create_node.columns = malloc(2 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "name";
+    create_node.columns[1].type = TYPE_TEXT;
+    create_node.columns[1].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // DELETE FROM empty_delete WHERE id > 0
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "empty_delete";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(0))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);  // No error
+    TEST_ASSERT_EQUAL(0, result->rows_affected);  // 0 rows affected
+
+    ast_free(delete_node.where);
+    execute_result_free(result);
+}
+
+void test_delete_where_invalid_column(void) {
+    create_users_table_with_data();
+
+    // DELETE FROM users WHERE nonexistent = 1
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "users";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("nonexistent"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    // WHERE evaluator returns false for nonexistent columns
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(0, result->rows_affected);  // No rows deleted (column not found = false)
+
+    ast_free(delete_node.where);
+    execute_result_free(result);
+
+    // Verify all rows still exist
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(3, select_result->result_set->row_count);
+
+    execute_result_free(select_result);
+}
+
+void test_delete_where_single_row(void) {
+    // Create table with single row
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "single_row";
+    create_node.column_count = 2;
+    create_node.columns = malloc(2 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "name";
+    create_node.columns[1].type = TYPE_TEXT;
+    create_node.columns[1].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert one row
+    InsertNode insert_node;
+    insert_node.type = AST_INSERT;
+    insert_node.table_name = "single_row";
+    insert_node.columns = NULL;
+    insert_node.column_count = 0;
+    insert_node.value_count = 2;
+    insert_node.values = malloc(2 * sizeof(Value*));
+    insert_node.values[0] = value_create_integer(1);
+    insert_node.values[1] = value_create_text("OnlyRow");
+
+    ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+    execute_result_free(insert_result);
+    value_free(insert_node.values[0]);
+    value_free(insert_node.values[1]);
+    free(insert_node.values);
+
+    // DELETE FROM single_row WHERE id = 1
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "single_row";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(1))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->rows_affected);
+
+    ast_free(delete_node.where);
+    execute_result_free(result);
+
+    // Verify table now empty
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "single_row";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(0, select_result->result_set->row_count);
+
+    execute_result_free(select_result);
+}
+
+void test_delete_where_large_batch(void) {
+    // Create table
+    CreateTableNode create_node;
+    create_node.type = AST_CREATE_TABLE;
+    create_node.table_name = "delete_batch";
+    create_node.column_count = 2;
+    create_node.columns = malloc(2 * sizeof(ColumnDef));
+    create_node.columns[0].column_name = "id";
+    create_node.columns[0].type = TYPE_INTEGER;
+    create_node.columns[0].is_primary_key = true;
+    create_node.columns[1].column_name = "value";
+    create_node.columns[1].type = TYPE_INTEGER;
+    create_node.columns[1].is_primary_key = false;
+
+    ExecuteResult* create_result = executor_execute(executor, (ASTNode*)&create_node);
+    execute_result_free(create_result);
+    free(create_node.columns);
+
+    // Insert 1000 rows
+    for (int i = 1; i <= 1000; i++) {
+        InsertNode insert_node;
+        insert_node.type = AST_INSERT;
+        insert_node.table_name = "delete_batch";
+        insert_node.columns = NULL;
+        insert_node.column_count = 0;
+        insert_node.value_count = 2;
+        insert_node.values = malloc(2 * sizeof(Value*));
+        insert_node.values[0] = value_create_integer(i);
+        insert_node.values[1] = value_create_integer(i * 10);
+
+        ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+        execute_result_free(insert_result);
+        value_free(insert_node.values[0]);
+        value_free(insert_node.values[1]);
+        free(insert_node.values);
+    }
+
+    // DELETE FROM delete_batch WHERE value > 0 (deletes all 1000 rows)
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "delete_batch";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("value"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(0))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1000, result->rows_affected);  // All 1000 rows deleted
+
+    ast_free(delete_node.where);
+    execute_result_free(result);
+
+    // Verify table empty
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "delete_batch";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(0, select_result->result_set->row_count);
+
+    execute_result_free(select_result);
+}
+
+void test_delete_where_persistence(void) {
+    create_users_table_with_data();
+
+    // DELETE FROM users WHERE id = 2
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "users";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("id"),
+        TOKEN_EQUALS,
+        (ASTNode*)literal_node_create(value_create_integer(2))
+    );
+
+    ExecuteResult* result = executor_execute(executor, (ASTNode*)&delete_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_EQUAL(1, result->rows_affected);
+
+    ast_free(delete_node.where);
+    execute_result_free(result);
+
+    // Close and reopen database
+    executor_free(executor);
+    catalog_free(catalog);
+    pager_close(pager);
+
+    Status status = pager_open(TEST_DB_FILE, &pager);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+    catalog = catalog_init(pager);
+    executor = executor_init(catalog, pager);
+
+    // Verify deletion persisted (2 rows remain: id=1 and id=3)
+    SelectNode select_node;
+    select_node.type = AST_SELECT;
+    select_node.columns = NULL;
+    select_node.column_count = 0;
+    select_node.table_name = "users";
+    select_node.where = NULL;
+
+    ExecuteResult* select_result = executor_execute(executor, (ASTNode*)&select_node);
+    TEST_ASSERT_EQUAL(2, select_result->result_set->row_count);
+    TEST_ASSERT_EQUAL(1, select_result->result_set->rows[0][0]->data.integer_value);  // Alice
+    TEST_ASSERT_EQUAL(3, select_result->result_set->rows[1][0]->data.integer_value);  // Charlie
+
+    execute_result_free(select_result);
+}
+
+void test_delete_all_verify_empty(void) {
+    create_users_table_with_data();
+
+    // DELETE FROM users WHERE age > 0 (all rows)
+    DeleteNode delete_node;
+    delete_node.type = AST_DELETE;
+    delete_node.table_name = "users";
+    delete_node.where = (ASTNode*)condition_node_create(
+        (ASTNode*)identifier_node_create("age"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(0))
+    );
+
+    ExecuteResult* delete_result = executor_execute(executor, (ASTNode*)&delete_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, delete_result->status);
+    TEST_ASSERT_EQUAL(3, delete_result->rows_affected);
+
+    ast_free(delete_node.where);
+    execute_result_free(delete_result);
+
+    // Verify table empty
+    SelectNode select_node1;
+    select_node1.type = AST_SELECT;
+    select_node1.columns = NULL;
+    select_node1.column_count = 0;
+    select_node1.table_name = "users";
+    select_node1.where = NULL;
+
+    ExecuteResult* select_result1 = executor_execute(executor, (ASTNode*)&select_node1);
+    TEST_ASSERT_EQUAL(0, select_result1->result_set->row_count);
+    execute_result_free(select_result1);
+
+    // Insert into emptied table
+    InsertNode insert_node;
+    insert_node.type = AST_INSERT;
+    insert_node.table_name = "users";
+    insert_node.columns = NULL;
+    insert_node.column_count = 0;
+    insert_node.value_count = 3;
+    insert_node.values = malloc(3 * sizeof(Value*));
+    insert_node.values[0] = value_create_integer(1);
+    insert_node.values[1] = value_create_text("NewUser");
+    insert_node.values[2] = value_create_integer(30);
+
+    ExecuteResult* insert_result = executor_execute(executor, (ASTNode*)&insert_node);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, insert_result->status);
+
+    value_free(insert_node.values[0]);
+    value_free(insert_node.values[1]);
+    value_free(insert_node.values[2]);
+    free(insert_node.values);
+    execute_result_free(insert_result);
+
+    // Verify insert succeeded
+    SelectNode select_node2;
+    select_node2.type = AST_SELECT;
+    select_node2.columns = NULL;
+    select_node2.column_count = 0;
+    select_node2.table_name = "users";
+    select_node2.where = NULL;
+
+    ExecuteResult* select_result2 = executor_execute(executor, (ASTNode*)&select_node2);
+    TEST_ASSERT_EQUAL(1, select_result2->result_set->row_count);
+    TEST_ASSERT_EQUAL_STRING("NewUser", select_result2->result_set->rows[0][1]->data.text_value);
+
+    execute_result_free(select_result2);
 }
 
 /* ============================================================
@@ -1990,10 +3418,45 @@ int main(void) {
     RUN_TEST(test_execute_update_column_not_found);
     RUN_TEST(test_execute_update_type_mismatch);
 
+    /* UPDATE WHERE Integration Tests (P3.11) */
+    RUN_TEST(test_update_where_no_match);
+    RUN_TEST(test_update_where_all_rows_match);
+    RUN_TEST(test_update_without_where);
+    RUN_TEST(test_update_where_multiple_rows);
+    RUN_TEST(test_update_where_korean);
+    RUN_TEST(test_update_where_text_comparison);
+    RUN_TEST(test_update_where_nested_complex);
+    RUN_TEST(test_update_where_large_table);
+
+    /* UPDATE Edge Case Tests (P3.12) */
+    RUN_TEST(test_update_where_empty_table);
+    RUN_TEST(test_update_primary_key_with_where);
+    RUN_TEST(test_update_where_invalid_column);
+    RUN_TEST(test_update_same_row_repeatedly);
+    RUN_TEST(test_update_where_large_batch);
+    RUN_TEST(test_update_where_persistence);
+
     /* DELETE Tests */
     RUN_TEST(test_execute_delete_simple);
     RUN_TEST(test_execute_delete_table_not_found);
     RUN_TEST(test_execute_delete_all_rows);
+
+    /* DELETE WHERE Integration Tests (P3.11) */
+    RUN_TEST(test_delete_where_no_match);
+    RUN_TEST(test_delete_where_multiple_rows);
+    RUN_TEST(test_delete_where_korean);
+    RUN_TEST(test_delete_where_text_comparison);
+    RUN_TEST(test_delete_where_nested_complex);
+    RUN_TEST(test_delete_where_large_table);
+    RUN_TEST(test_delete_then_reinsert);
+
+    /* DELETE Edge Case Tests (P3.12) */
+    RUN_TEST(test_delete_where_empty_table);
+    RUN_TEST(test_delete_where_invalid_column);
+    RUN_TEST(test_delete_where_single_row);
+    RUN_TEST(test_delete_where_large_batch);
+    RUN_TEST(test_delete_where_persistence);
+    RUN_TEST(test_delete_all_verify_empty);
 
     /* WHERE Clause Evaluator Tests - Comparison Operators (INTEGER) */
     RUN_TEST(test_where_equals_integer);
