@@ -32,21 +32,36 @@
 
 **Test Implementation**:
 - Update `tests/test_tokenizer.c`
-- Test JOIN token recognition
-- Test INNER token recognition
-- Test ON token recognition
-- Test Korean JOIN keywords: "결합", "내부결합"
+- Test English JOIN token recognition: JOIN, INNER, ON
+- Test Korean JOIN keywords: "결합", "내부결합", "하여"
 
 **Implementation Details**:
 - Update `include/tokenizer.h`
 - Add JOIN-related token types:
-  - `TOKEN_JOIN` (JOIN)
-  - `TOKEN_INNER` (INNER)
-  - `TOKEN_ON` (ON)
-  - `TOKEN_결합` (Korean: JOIN marker)
-  - `TOKEN_내부결합` (Korean: INNER JOIN)
+  - `TOKEN_JOIN` (English: JOIN keyword - used in both English and Korean SQL)
+  - `TOKEN_INNER` (English: INNER keyword - used in both English and Korean SQL)
+  - `TOKEN_ON` (English: ON keyword - used in English SQL only)
+  - `TOKEN_결합` (Korean: "결합" - combine/join verb, generic join for all types)
+  - `TOKEN_내부결합` (Korean: "내부결합" - inner join, explicit INNER variant)
+  - `TOKEN_하여` (Korean: "하여" - connective ending, completes join verb)
 - Update `src/tokenizer.c`
-- Add keyword mappings for new tokens
+- Add keyword mappings for new tokens:
+  ```c
+  // English JOIN keywords (used in both English and Korean SQL)
+  {"INNER",      TOKEN_INNER},
+  {"JOIN",       TOKEN_JOIN},
+  {"ON",         TOKEN_ON},
+
+  // Korean JOIN keywords (used in Korean SQL only)
+  {"결합",       TOKEN_결합},
+  {"내부결합",   TOKEN_내부결합},
+  {"하여",       TOKEN_하여},
+  ```
+- **Note**: Korean SQL supports 4 variants:
+  1. `로 결합하여` (pure Korean, concise - recommended)
+  2. `로 내부결합하여` (pure Korean, explicit INNER)
+  3. `로 INNER JOIN하여` (English keywords, Korean structure)
+  4. `로 JOIN하여` (English concise, Korean structure)
 - Test all new tokens
 
 **Files to Create**:
@@ -57,10 +72,10 @@
 **Dependencies**: P3.1 (WHERE Keyword Tokenization)
 
 **Acceptance Criteria**:
-- [ ] JOIN keyword tokenized correctly
-- [ ] INNER keyword tokenized correctly
-- [ ] ON keyword tokenized correctly
-- [ ] Korean JOIN keywords tokenized ("결합", "내부결합")
+- [ ] English keywords tokenized: JOIN, INNER, ON
+- [ ] Korean keywords tokenized: "결합", "내부결합", "하여"
+- [ ] English INNER and JOIN keywords can be used in Korean SQL context
+- [ ] All 4 Korean JOIN variants supported (결합하여/내부결합하여/INNER JOIN하여/JOIN하여)
 - [ ] All tests pass
 
 **Git Tag**: `P4.1-JOIN-Keyword-Tokenization`
@@ -190,24 +205,47 @@
 
 **Test Implementation**:
 - Update `tests/test_parser.c`
-- Test parsing: `users와 orders를 users.id = orders.user_id로 내부결합하여 모든 컬럼 조회`
-- Test parsing: `users와 orders를 users.id = orders.user_id로 결합하여 users.name, orders.amount 조회`
-- Test parsing with WHERE: `users와 orders를 users.id = orders.user_id로 결합하여 users.age > 20인 모든 컬럼 조회`
+- Test parsing (2-table, variant 1): `users와 orders를 users.id = orders.user_id로 결합하여 모든 컬럼 조회`
+- Test parsing (2-table, variant 2): `users와 orders를 users.id = orders.user_id로 내부결합하여 조회`
+- Test parsing (2-table, variant 3): `users와 orders를 users.id = orders.user_id로 INNER JOIN하여 조회`
+- Test parsing (2-table, variant 4): `users와 orders를 users.id = orders.user_id로 JOIN하여 조회`
+- Test parsing (2-table + WHERE): `users와 orders를 users.id = orders.user_id로 결합하여 users.age > 20인 모든 컬럼 조회`
+- Test parsing (3-table): `users와 orders를 users.id = orders.user_id로 결합하여 products를 orders.product_id = products.id로 결합하여 모든 컬럼 조회`
+- Test parsing (3-table + WHERE + mixed variants): `users와 orders를 X로 내부결합하여 products를 Y로 JOIN하여 users.age > 20인 조회`
 
 **Implementation Details**:
 - Update `src/parser_korean.c`
 - Implement `parse_korean_join_clause()`:
-  - Pattern: `<table1>와 <table2>를 <condition>로 결합하여`
-  - Pattern: `<table1>와 <table2>를 <condition>로 내부결합하여`
-  - "결합" or "내부결합" indicates JOIN
-  - "로" marker before condition
+  - Pattern: `<table1>와 <table2>를 <join_condition>로 {결합|내부결합|INNER JOIN|JOIN}하여 [<where_condition>인] <columns> 조회`
+  - Supports 4 variants for flexibility:
+    1. `로 결합하여` (pure Korean, concise - recommended)
+    2. `로 내부결합하여` (pure Korean, explicit INNER)
+    3. `로 INNER JOIN하여` (English keywords, Korean structure)
+    4. `로 JOIN하여` (English concise, Korean structure)
+  - **Different particles for clarity** (critical design decision):
+    - `로/으로` → JOIN condition marker (means/method)
+    - `인` → WHERE condition marker (state/attribute)
+  - This separation eliminates ambiguity between JOIN and WHERE
+- Chaining pattern (3+ tables):
+  - First JOIN: `<table1>와 <table2>를 <condition>로 결합하여`
+  - Additional JOINs: `<table3>를 <condition>로 결합하여`
+  - Each JOIN can use different variant (mixing allowed)
+  - Simplified: no need to repeat previous table names
+- Particles explained:
+  - `와/과` (conjunction) - connects two tables in first JOIN
+  - `를/을` (object marker) - marks JOIN target table
+  - `로/으로` (method marker) - marks JOIN condition (different from WHERE!)
+  - `인` (postfix marker) - marks WHERE condition only
 - JOIN condition parsing:
   - Same structure as English: `table.column = table.column`
   - Operators same as English: =, !=, <, >, <=, >=
+  - Support logical operators: AND/그리고, OR/또는
 - **Both English and Korean parsers generate identical AST**
 - Integration with WHERE:
-  - `<JOIN clause> <WHERE clause> 조회`
+  - `...로 결합하여 <where_condition>인 조회`
+  - Clear separation: `로` for JOIN, `인` for WHERE
   - JOIN processed before WHERE
+  - Reuse existing Phase 3 WHERE parser for `<where_condition>인` part
 
 **Files to Create**:
 - Update `src/parser_korean.c`
@@ -216,11 +254,15 @@
 **Dependencies**: P4.3, P3.4 (WHERE Parser Korean)
 
 **Acceptance Criteria**:
-- [ ] Parses Korean JOIN syntax
-- [ ] Handles "결합" and "내부결합"
+- [ ] Parses all 4 Korean JOIN variants (결합하여/내부결합하여/INNER JOIN하여/JOIN하여)
+- [ ] JOIN condition uses `로/으로` particle marker (different from WHERE)
+- [ ] WHERE condition uses `인` particle marker (consistent with Phase 3)
+- [ ] Particles (와, 를, 로, 인) work correctly and distinguish JOIN vs WHERE
+- [ ] Supports 3+ table chaining with simplified pattern
 - [ ] Generates same AST as English parser
-- [ ] Integrates with WHERE clause
-- [ ] Table-qualified columns work
+- [ ] Integrates with WHERE clause (`로 결합하여 <condition>인 조회`)
+- [ ] Table-qualified columns work (table.column)
+- [ ] Mixed variant usage in single query works (e.g., first JOIN uses "결합하여", second uses "JOIN하여")
 - [ ] All tests pass
 
 **Git Tag**: `P4.4-JOIN-Parser-Korean`
@@ -1028,16 +1070,47 @@ FROM users
 INNER JOIN orders ON users.id = orders.user_id AND orders.amount > 100;
 ```
 
-**Korean JOIN**:
+**Korean JOIN** (4가지 변형 모두 지원):
 ```sql
--- Basic JOIN
+-- 변형 1: "결합하여" (간결, 기본 권장 - pure Korean)
+users와 orders를 users.id = orders.user_id로 결합하여 모든 컬럼 조회
+users와 orders를 users.id = orders.user_id로 결합하여 users.age > 20인 조회
+
+-- 변형 2: "내부결합하여" (INNER 명시 - pure Korean)
 users와 orders를 users.id = orders.user_id로 내부결합하여 모든 컬럼 조회
+users와 orders를 users.id = orders.user_id로 내부결합하여 users.age > 20인 조회
 
--- With column projection
-users와 orders를 users.id = orders.user_id로 결합하여 users.name, orders.amount 조회
+-- 변형 3: "INNER JOIN하여" (영어 키워드, 한글 구조)
+users와 orders를 users.id = orders.user_id로 INNER JOIN하여 모든 컬럼 조회
+users와 orders를 users.id = orders.user_id로 INNER JOIN하여 users.age > 20인 조회
 
--- With WHERE clause
-users와 orders를 users.id = orders.user_id로 결합하여 users.age > 20인 모든 컬럼 조회
+-- 변형 4: "JOIN하여" (영어 간결형, 한글 구조)
+users와 orders를 users.id = orders.user_id로 JOIN하여 모든 컬럼 조회
+users와 orders를 users.id = orders.user_id로 JOIN하여 users.age > 20인 조회
+
+-- 3-table JOIN (모든 변형 사용 가능, 간결한 체이닝)
+users와 orders를 users.id = orders.user_id로 결합하여
+    products를 orders.product_id = products.id로 결합하여
+    모든 컬럼 조회
+
+-- 3-table JOIN + WHERE + column selection (변형 혼용 가능!)
+users와 orders를 users.id = orders.user_id로 INNER JOIN하여
+    products를 orders.product_id = products.id로 JOIN하여
+    users.age > 20 그리고 orders.amount > 100인
+    users.name, products.name, orders.amount 조회
+
+-- 4-table JOIN (변형 혼용 예시)
+users와 orders를 users.id = orders.user_id로 내부결합하여
+    products를 orders.product_id = products.id로 결합하여
+    categories를 products.category_id = categories.id로 JOIN하여
+    categories.name = 'Electronics'인 모든 컬럼 조회
+
+-- Key distinction: "로" for JOIN vs "인" for WHERE
+-- JOIN condition: users.id = orders.user_id로 결합하여
+--                                          ^^^ "로" marker
+-- WHERE condition: users.age > 20인 조회
+--                              ^^ "인" marker
+-- This design eliminates confusion between JOIN and WHERE conditions!
 ```
 
 ---
