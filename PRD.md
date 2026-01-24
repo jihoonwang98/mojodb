@@ -450,10 +450,97 @@ id | name
 - B-tree 인덱스 구현
 - 인덱스 기반 쿼리 실행
 - PRIMARY KEY 자동 인덱싱
+- **성능 벤치마크 (INDEX 전/후 비교)**
 
 **성공 기준**:
-- 인덱스 쿼리가 성능 향상 표시
 - 인덱스 생성 및 사용 가능
+- **성능 벤치마크 통과**:
+  - Point Query (WHERE id = N): 최소 **10배** 향상
+  - Range Query (WHERE age > X): 최소 **5배** 향상
+  - JOIN Query (10K x 10K rows): 최소 **100배** 향상
+  - 벤치마크 결과 문서화 완료
+
+#### 성능 측정 계획
+
+**측정 환경**:
+- 데이터셋: 10,000 rows (Phase 4 JOIN 테스트와 동일)
+- 측정 도구: `clock_gettime()` (nanosecond 정밀도)
+- 반복 횟수: 각 쿼리 10회 실행 후 평균값 사용
+
+**측정 시나리오**:
+
+**시나리오 1: WHERE 절 Point Query**
+```sql
+-- Before INDEX (Phase 4 완료 후 측정)
+SELECT * FROM users WHERE id = 5000;
+-- 예상: ~5-10ms (O(n) 전체 스캔)
+
+-- After INDEX (Phase 5 완료 후 측정)
+CREATE INDEX idx_users_id ON users(id);
+SELECT * FROM users WHERE id = 5000;
+-- 예상: <1ms (O(log n) B-tree 검색)
+-- 목표: 10배 이상 빠름
+```
+
+**시나리오 2: WHERE 절 Range Query**
+```sql
+-- Before INDEX
+SELECT * FROM users WHERE age > 25 AND age < 50;
+-- 예상: ~10-20ms (O(n) 전체 스캔 + 필터링)
+
+-- After INDEX
+CREATE INDEX idx_users_age ON users(age);
+SELECT * FROM users WHERE age > 25 AND age < 50;
+-- 예상: <2ms (O(log n + k) B-tree 범위 검색)
+-- 목표: 5배 이상 빠름
+```
+
+**시나리오 3: JOIN 쿼리**
+```sql
+-- Before INDEX (Phase 4 완료 후 측정)
+SELECT users.name, orders.amount
+FROM users
+INNER JOIN orders ON users.id = orders.user_id;
+-- 데이터: users (10,000 rows) x orders (10,000 rows)
+-- 예상: 500-1000ms (O(n*m) Nested Loop Join)
+
+-- After INDEX (Phase 5 완료 후 측정)
+CREATE INDEX idx_orders_user_id ON orders(user_id);
+SELECT users.name, orders.amount
+FROM users
+INNER JOIN orders ON users.id = orders.user_id;
+-- 예상: <10ms (O(n*log m) Index Nested Loop Join)
+-- 목표: 100배 이상 빠름
+```
+
+**시나리오 4: 복합 인덱스 효과**
+```sql
+-- Single Column Index
+CREATE INDEX idx_name ON users(name);
+SELECT * FROM users WHERE name = 'Alice';
+-- 측정 기준선
+
+-- Composite Index
+CREATE INDEX idx_name_age ON users(name, age);
+SELECT * FROM users WHERE name = 'Alice' AND age = 25;
+-- 목표: Composite index가 2배 빠름
+```
+
+**벤치마크 구현**:
+- **파일**: `tests/test_index_performance.c`
+- **내용**:
+  - Phase 4 완료 후: INDEX 없는 상태 벤치마크 (baseline)
+  - Phase 5 완료 후: INDEX 있는 상태 벤치마크
+  - 성능 향상 비율 자동 계산 및 assertion
+  - 회귀 테스트로 활용
+
+**문서화**:
+- **파일**: `docs/phase5/P5.X-Performance-Benchmark.md`
+- **내용**:
+  - Before/After 비교 표
+  - 성능 개선 비율 (예: Point Query 12배, JOIN 150배)
+  - 시간 복잡도 분석 (O(n) → O(log n) 검증)
+  - 그래프 (데이터 크기 vs 쿼리 시간)
 
 ---
 
@@ -534,8 +621,11 @@ id | name
 
 ### 8.3 성능 목표
 - [ ] 10,000행 테이블: INSERT 성능이 허용 가능
-- [ ] 인덱스 스캔 대 테이블 스캔이 명확한 속도 향상 표시
-- [ ] 데이터베이스 파일 크기가 합리적 (과도한 오버헤드 없음)
+- [ ] **인덱스 성능 향상**:
+  - WHERE Point Query: 최소 10배
+  - WHERE Range Query: 최소 5배
+  - JOIN Query: 최소 100배
+- [ ] 데이터베이스 파일 크기가 합리적 (인덱스 오버헤드 < 50%)
 
 ### 8.4 문서화
 - [ ] 빌드 및 사용 지침이 포함된 README
