@@ -27,7 +27,11 @@ typedef enum {
     AST_IDENTIFIER,     // Column reference
     AST_LITERAL,        // Literal value (integer/text)
     AST_CONDITION,      // Binary comparison (left OP right)
-    AST_LOGICAL_OP      // Logical operation (AND/OR)
+    AST_LOGICAL_OP,     // Logical operation (AND/OR)
+
+    /* JOIN clause nodes (P4.2) */
+    AST_JOIN_CLAUSE,           // JOIN operation with table and ON condition
+    AST_QUALIFIED_IDENTIFIER   // table.column reference
 } ASTNodeType;
 
 /* ============================================================
@@ -76,6 +80,20 @@ typedef struct {
     ASTNodeType type;          // Must be AST_IDENTIFIER
     char* name;                // Column name (dynamically allocated)
 } IdentifierNode;
+
+/**
+ * Qualified Identifier Node (for JOIN table.column references)
+ *
+ * Represents a table-qualified column name.
+ * Example: "users.id", "orders.user_id"
+ *
+ * For unqualified columns, table_name is NULL.
+ */
+typedef struct {
+    ASTNodeType type;          // Must be AST_QUALIFIED_IDENTIFIER
+    char* table_name;          // Table name (NULL = unqualified)
+    char* column_name;         // Column name (dynamically allocated)
+} QualifiedIdentifierNode;
 
 /**
  * Literal Node (for WHERE constant values)
@@ -127,6 +145,22 @@ typedef struct {
  * ============================================================ */
 
 /**
+ * JOIN Clause Node (for JOIN operations)
+ *
+ * Represents a single JOIN operation with ON condition.
+ * Supports chaining for multiple JOINs via 'next' pointer.
+ *
+ * Example: "INNER JOIN orders ON users.id = orders.user_id"
+ * Korean: "orders를 users.id = orders.user_id로 결합하여"
+ */
+typedef struct JoinClauseNode {
+    ASTNodeType type;              // Must be AST_JOIN_CLAUSE
+    char* table_name;              // Joined table name (e.g., "orders")
+    union ASTNode* on_condition;   // ON clause condition (AST expression tree)
+    struct JoinClauseNode* next;   // Next JOIN in chain (NULL = last)
+} JoinClauseNode;
+
+/**
  * CREATE TABLE AST Node
  *
  * Represents: CREATE TABLE table_name (col1 type, col2 type, ...)
@@ -164,7 +198,8 @@ typedef struct {
     ASTNodeType type;          // Must be AST_SELECT
     char** columns;            // Column names (NULL = *, all columns)
     size_t column_count;       // Number of columns (0 = all)
-    char* table_name;          // Table name (dynamically allocated)
+    char* table_name;          // Primary/left table name
+    JoinClauseNode* join_clause;  // JOIN clause chain (NULL = no JOIN)
     union ASTNode* where;      // WHERE expression (NULL = no condition)
 } SelectNode;
 
@@ -225,6 +260,10 @@ typedef union ASTNode {
     LiteralNode literal;
     ConditionNode condition;
     LogicalOpNode logical_op;
+
+    /* JOIN clause nodes (P4.2) */
+    JoinClauseNode join_clause;
+    QualifiedIdentifierNode qualified_identifier;
 } ASTNode;
 
 /* ============================================================
@@ -340,6 +379,42 @@ LogicalOpNode* logical_op_node_create(ASTNode* left_condition,
                                        TokenType operator,
                                        ASTNode* right_condition);
 
+/**
+ * Create a qualified identifier node (table.column).
+ *
+ * @param table_name Table name (NULL for unqualified)
+ * @param column_name Column name (required)
+ * @return Newly allocated node, or NULL on error
+ */
+QualifiedIdentifierNode* qualified_identifier_node_create(
+    const char* table_name,
+    const char* column_name
+);
+
+/**
+ * Create a JOIN clause node.
+ *
+ * @param table_name Joined table name (required)
+ * @param on_condition ON clause condition (AST expression tree, ownership transferred)
+ * @return Newly allocated node, or NULL on error
+ */
+JoinClauseNode* join_clause_node_create(
+    const char* table_name,
+    ASTNode* on_condition
+);
+
+/**
+ * Append a JOIN clause to a chain.
+ *
+ * @param chain Head of JOIN chain (modified in place)
+ * @param new_join JOIN clause to append
+ * @return Head of chain (for convenience)
+ */
+JoinClauseNode* join_clause_chain_append(
+    JoinClauseNode* chain,
+    JoinClauseNode* new_join
+);
+
 /* ============================================================
  * CreateTableNode Functions
  * ============================================================ */
@@ -386,12 +461,14 @@ InsertNode* insert_node_create(const char* table_name,
  * @param columns Column names (NULL = *, will be copied)
  * @param column_count Number of columns (0 = all)
  * @param table_name Table name (will be copied)
+ * @param join_clause JOIN clause chain (NULL = no JOIN, ownership transferred)
  * @param where WHERE expression (NULL = no condition, ownership transferred)
  * @return Newly allocated SelectNode (caller must free with ast_free)
  */
 SelectNode* select_node_create(char** columns,
                                 size_t column_count,
                                 const char* table_name,
+                                JoinClauseNode* join_clause,
                                 ASTNode* where);
 
 /* ============================================================

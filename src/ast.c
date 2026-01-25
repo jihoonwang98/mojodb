@@ -214,6 +214,110 @@ LogicalOpNode* logical_op_node_create(ASTNode* left_condition,
 }
 
 /* ============================================================
+ * JOIN Clause Expression Nodes (P4.2)
+ * ============================================================ */
+
+/**
+ * Create a qualified identifier node (table.column).
+ *
+ * @param table_name Table name (NULL for unqualified)
+ * @param column_name Column name (required)
+ * @return Newly allocated node, or NULL on error
+ */
+QualifiedIdentifierNode* qualified_identifier_node_create(
+    const char* table_name,
+    const char* column_name
+) {
+    if (!column_name) return NULL;
+
+    QualifiedIdentifierNode* node = malloc(sizeof(QualifiedIdentifierNode));
+    if (!node) return NULL;
+
+    node->type = AST_QUALIFIED_IDENTIFIER;
+
+    // Table name is optional (NULL = unqualified)
+    if (table_name) {
+        node->table_name = strdup(table_name);
+        if (!node->table_name) {
+            free(node);
+            return NULL;
+        }
+    } else {
+        node->table_name = NULL;
+    }
+
+    // Column name is required
+    node->column_name = strdup(column_name);
+    if (!node->column_name) {
+        if (node->table_name) free(node->table_name);
+        free(node);
+        return NULL;
+    }
+
+    return node;
+}
+
+/**
+ * Create a JOIN clause node.
+ *
+ * @param table_name Joined table name (required)
+ * @param on_condition ON clause condition (AST expression tree, ownership transferred)
+ * @return Newly allocated node, or NULL on error
+ */
+JoinClauseNode* join_clause_node_create(
+    const char* table_name,
+    ASTNode* on_condition
+) {
+    if (!table_name) return NULL;
+
+    JoinClauseNode* node = malloc(sizeof(JoinClauseNode));
+    if (!node) {
+        // Cleanup on error
+        if (on_condition) ast_free(on_condition);
+        return NULL;
+    }
+
+    node->type = AST_JOIN_CLAUSE;
+
+    node->table_name = strdup(table_name);
+    if (!node->table_name) {
+        if (on_condition) ast_free(on_condition);
+        free(node);
+        return NULL;
+    }
+
+    node->on_condition = on_condition;  // Ownership transferred
+    node->next = NULL;                   // No chaining by default
+
+    return node;
+}
+
+/**
+ * Append a JOIN clause to the end of a JOIN chain.
+ *
+ * @param chain Head of JOIN chain (modified in place)
+ * @param new_join JOIN clause to append
+ * @return Head of chain (for convenience)
+ */
+JoinClauseNode* join_clause_chain_append(
+    JoinClauseNode* chain,
+    JoinClauseNode* new_join
+) {
+    if (!new_join) return chain;
+    if (!chain) return new_join;
+
+    // Find end of chain
+    JoinClauseNode* current = chain;
+    while (current->next) {
+        current = current->next;
+    }
+
+    // Append
+    current->next = new_join;
+    return chain;
+}
+
+/* ============================================================
  * CreateTableNode Functions
  * ============================================================ */
 
@@ -316,6 +420,7 @@ InsertNode* insert_node_create(const char* table_name,
 SelectNode* select_node_create(char** columns,
                                 size_t column_count,
                                 const char* table_name,
+                                JoinClauseNode* join_clause,
                                 ASTNode* where) {
     if (!table_name) return NULL;
 
@@ -327,6 +432,15 @@ SelectNode* select_node_create(char** columns,
                 free(columns[i]);
             }
             free(columns);
+        }
+        // Free JOIN chain
+        if (join_clause) {
+            JoinClauseNode* current = join_clause;
+            while (current) {
+                JoinClauseNode* next = current->next;
+                ast_free((ASTNode*)current);
+                current = next;
+            }
         }
         ast_free(where);
         return NULL;
@@ -343,12 +457,21 @@ SelectNode* select_node_create(char** columns,
             }
             free(columns);
         }
+        if (join_clause) {
+            JoinClauseNode* current = join_clause;
+            while (current) {
+                JoinClauseNode* next = current->next;
+                ast_free((ASTNode*)current);
+                current = next;
+            }
+        }
         ast_free(where);
         return NULL;
     }
 
     node->columns = columns;  // Transfer ownership (may be NULL)
     node->column_count = column_count;
+    node->join_clause = join_clause;  // Transfer ownership (may be NULL)
     node->where = where;  // Transfer ownership (may be NULL)
 
     return node;
@@ -502,6 +625,15 @@ void ast_free(ASTNode* node) {
                 }
                 free(sel->columns);
             }
+            // Free JOIN chain
+            if (sel->join_clause) {
+                JoinClauseNode* current = sel->join_clause;
+                while (current) {
+                    JoinClauseNode* next = current->next;
+                    ast_free((ASTNode*)current);
+                    current = next;
+                }
+            }
             if (sel->where) {
                 ast_free(sel->where);
             }
@@ -578,6 +710,23 @@ void ast_free(ASTNode* node) {
             break;
         }
 
+        case AST_QUALIFIED_IDENTIFIER: {
+            QualifiedIdentifierNode* qi = (QualifiedIdentifierNode*)node;
+            if (qi->table_name) free(qi->table_name);
+            if (qi->column_name) free(qi->column_name);
+            free(qi);
+            break;
+        }
+
+        case AST_JOIN_CLAUSE: {
+            JoinClauseNode* join = (JoinClauseNode*)node;
+            if (join->table_name) free(join->table_name);
+            if (join->on_condition) ast_free(join->on_condition);  // Recursive!
+            if (join->next) ast_free((ASTNode*)join->next);        // Chain cleanup
+            free(join);
+            break;
+        }
+
         default:
             // Unknown type, just free
             free(node);
@@ -597,6 +746,8 @@ const char* ast_node_type_name(ASTNodeType type) {
         case AST_LITERAL: return "LITERAL";
         case AST_CONDITION: return "CONDITION";
         case AST_LOGICAL_OP: return "LOGICAL_OP";
+        case AST_JOIN_CLAUSE: return "JOIN_CLAUSE";
+        case AST_QUALIFIED_IDENTIFIER: return "QUALIFIED_IDENTIFIER";
         default: return "UNKNOWN";
     }
 }

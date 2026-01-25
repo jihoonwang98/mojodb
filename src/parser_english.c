@@ -372,7 +372,7 @@ static SelectNode* parse_english_select(Parser* parser) {
     }
 
     // Create AST node with WHERE clause
-    SelectNode* node = select_node_create(columns, column_count, table_name_copy, where);
+    SelectNode* node = select_node_create(columns, column_count, table_name_copy, NULL, where);
     free(table_name_copy);
 
     return node;

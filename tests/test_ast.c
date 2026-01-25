@@ -206,7 +206,7 @@ void test_insert_node_specific_columns(void) {
  * ============================================================ */
 
 void test_select_node_all_columns(void) {
-    SelectNode* node = select_node_create(NULL, 0, "users", NULL);
+    SelectNode* node = select_node_create(NULL, 0, "users", NULL, NULL);
     TEST_ASSERT_NOT_NULL(node);
     TEST_ASSERT_EQUAL(AST_SELECT, node->type);
     TEST_ASSERT_NULL(node->columns);
@@ -222,7 +222,7 @@ void test_select_node_specific_columns(void) {
     columns[0] = strdup("id");
     columns[1] = strdup("name");
 
-    SelectNode* node = select_node_create(columns, 2, "users", NULL);
+    SelectNode* node = select_node_create(columns, 2, "users", NULL, NULL);
     TEST_ASSERT_NOT_NULL(node);
     TEST_ASSERT_NOT_NULL(node->columns);
     TEST_ASSERT_EQUAL(2, node->column_count);
@@ -240,7 +240,7 @@ void test_select_node_with_where(void) {
         (ASTNode*)literal_node_create(value_create_integer(20))
     );
 
-    SelectNode* node = select_node_create(NULL, 0, "users", where);
+    SelectNode* node = select_node_create(NULL, 0, "users", NULL, where);
     TEST_ASSERT_NOT_NULL(node);
     TEST_ASSERT_NOT_NULL(node->where);
     TEST_ASSERT_EQUAL(AST_CONDITION, node->where->type);
@@ -295,7 +295,7 @@ void test_complex_ast_tree(void) {
         (ASTNode*)literal_node_create(value_create_integer(25))
     );
 
-    SelectNode* node = select_node_create(columns, 3, "users", where);
+    SelectNode* node = select_node_create(columns, 3, "users", NULL, where);
 
     // Verify structure
     TEST_ASSERT_NOT_NULL(node);
@@ -518,6 +518,188 @@ void test_where_expression_memory_management(void) {
 }
 
 /* ============================================================
+ * Test Cases: P4.2 - JOIN AST Nodes
+ * ============================================================ */
+
+// Test 1: Qualified identifier creation
+void test_qualified_identifier_node_create(void) {
+    QualifiedIdentifierNode* node = qualified_identifier_node_create(
+        "users", "id"
+    );
+
+    TEST_ASSERT_NOT_NULL(node);
+    TEST_ASSERT_EQUAL(AST_QUALIFIED_IDENTIFIER, node->type);
+    TEST_ASSERT_EQUAL_STRING("users", node->table_name);
+    TEST_ASSERT_EQUAL_STRING("id", node->column_name);
+
+    ast_free((ASTNode*)node);
+}
+
+// Test 2: Qualified identifier without table (unqualified)
+void test_qualified_identifier_unqualified(void) {
+    QualifiedIdentifierNode* node = qualified_identifier_node_create(
+        NULL, "name"
+    );
+
+    TEST_ASSERT_NOT_NULL(node);
+    TEST_ASSERT_EQUAL(AST_QUALIFIED_IDENTIFIER, node->type);
+    TEST_ASSERT_NULL(node->table_name);
+    TEST_ASSERT_EQUAL_STRING("name", node->column_name);
+
+    ast_free((ASTNode*)node);
+}
+
+// Test 3: Single JOIN clause creation
+void test_join_clause_node_create(void) {
+    // Create simple ON condition: users.id = orders.user_id
+    ASTNode* left = (ASTNode*)qualified_identifier_node_create("users", "id");
+    ASTNode* right = (ASTNode*)qualified_identifier_node_create("orders", "user_id");
+    ASTNode* condition = (ASTNode*)condition_node_create(
+        left, TOKEN_EQUALS, right
+    );
+
+    JoinClauseNode* join = join_clause_node_create("orders", condition);
+
+    TEST_ASSERT_NOT_NULL(join);
+    TEST_ASSERT_EQUAL(AST_JOIN_CLAUSE, join->type);
+    TEST_ASSERT_EQUAL_STRING("orders", join->table_name);
+    TEST_ASSERT_NOT_NULL(join->on_condition);
+    TEST_ASSERT_NULL(join->next);
+
+    ast_free((ASTNode*)join);
+}
+
+// Test 4: JOIN with simple condition
+void test_join_clause_with_simple_condition(void) {
+    // Build: users.id = orders.user_id
+    ASTNode* condition = (ASTNode*)condition_node_create(
+        (ASTNode*)qualified_identifier_node_create("users", "id"),
+        TOKEN_EQUALS,
+        (ASTNode*)qualified_identifier_node_create("orders", "user_id")
+    );
+
+    JoinClauseNode* join = join_clause_node_create("orders", condition);
+
+    TEST_ASSERT_NOT_NULL(join);
+    TEST_ASSERT_EQUAL(AST_CONDITION, join->on_condition->type);
+
+    ast_free((ASTNode*)join);
+}
+
+// Test 5: JOIN with complex condition (AND)
+void test_join_clause_with_complex_condition(void) {
+    // Build: users.id = orders.user_id AND orders.amount > 100
+    ASTNode* cond1 = (ASTNode*)condition_node_create(
+        (ASTNode*)qualified_identifier_node_create("users", "id"),
+        TOKEN_EQUALS,
+        (ASTNode*)qualified_identifier_node_create("orders", "user_id")
+    );
+
+    ASTNode* cond2 = (ASTNode*)condition_node_create(
+        (ASTNode*)qualified_identifier_node_create("orders", "amount"),
+        TOKEN_GT,
+        (ASTNode*)literal_node_create(value_create_integer(100))
+    );
+
+    ASTNode* complex_condition = (ASTNode*)logical_op_node_create(
+        cond1, TOKEN_AND, cond2
+    );
+
+    JoinClauseNode* join = join_clause_node_create("orders", complex_condition);
+
+    TEST_ASSERT_NOT_NULL(join);
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, join->on_condition->type);
+
+    ast_free((ASTNode*)join);
+}
+
+// Test 6: Multiple JOIN clauses (chaining)
+void test_multiple_join_clauses(void) {
+    // First JOIN: orders ON users.id = orders.user_id
+    ASTNode* cond1 = (ASTNode*)condition_node_create(
+        (ASTNode*)qualified_identifier_node_create("users", "id"),
+        TOKEN_EQUALS,
+        (ASTNode*)qualified_identifier_node_create("orders", "user_id")
+    );
+    JoinClauseNode* join1 = join_clause_node_create("orders", cond1);
+
+    // Second JOIN: products ON orders.product_id = products.id
+    ASTNode* cond2 = (ASTNode*)condition_node_create(
+        (ASTNode*)qualified_identifier_node_create("orders", "product_id"),
+        TOKEN_EQUALS,
+        (ASTNode*)qualified_identifier_node_create("products", "id")
+    );
+    JoinClauseNode* join2 = join_clause_node_create("products", cond2);
+
+    // Chain them
+    join1->next = join2;
+
+    TEST_ASSERT_NOT_NULL(join1);
+    TEST_ASSERT_NOT_NULL(join1->next);
+    TEST_ASSERT_EQUAL_STRING("orders", join1->table_name);
+    TEST_ASSERT_EQUAL_STRING("products", join1->next->table_name);
+    TEST_ASSERT_NULL(join1->next->next);
+
+    ast_free((ASTNode*)join1);  // Should cleanup entire chain
+}
+
+// Test 7: SELECT with JOIN integration
+void test_select_with_join(void) {
+    // SELECT * FROM users JOIN orders ON users.id = orders.user_id
+
+    // Create JOIN clause
+    ASTNode* on_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)qualified_identifier_node_create("users", "id"),
+        TOKEN_EQUALS,
+        (ASTNode*)qualified_identifier_node_create("orders", "user_id")
+    );
+    JoinClauseNode* join = join_clause_node_create("orders", on_cond);
+
+    // Create SELECT with JOIN
+    SelectNode* select = select_node_create(
+        NULL,           // columns (NULL = *)
+        0,              // column_count
+        "users",        // table_name
+        join,           // join_clause
+        NULL            // where
+    );
+
+    TEST_ASSERT_NOT_NULL(select);
+    TEST_ASSERT_EQUAL(AST_SELECT, select->type);
+    TEST_ASSERT_EQUAL_STRING("users", select->table_name);
+    TEST_ASSERT_NOT_NULL(select->join_clause);
+    TEST_ASSERT_EQUAL_STRING("orders", select->join_clause->table_name);
+    TEST_ASSERT_NULL(select->where);
+
+    ast_free((ASTNode*)select);
+}
+
+// Test 8: JOIN memory cleanup
+void test_join_memory_cleanup(void) {
+    // Build complex structure and ensure no leaks
+    ASTNode* on_cond = (ASTNode*)condition_node_create(
+        (ASTNode*)qualified_identifier_node_create("users", "id"),
+        TOKEN_EQUALS,
+        (ASTNode*)qualified_identifier_node_create("orders", "user_id")
+    );
+    JoinClauseNode* join = join_clause_node_create("orders", on_cond);
+
+    char** columns = malloc(2 * sizeof(char*));
+    columns[0] = strdup("name");
+    columns[1] = strdup("amount");
+
+    SelectNode* select = select_node_create(
+        columns, 2, "users", join, NULL
+    );
+
+    // This should free everything recursively
+    ast_free((ASTNode*)select);
+
+    // If we reach here without crash, memory management is correct
+    TEST_ASSERT_TRUE(1);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -574,6 +756,16 @@ int main(void) {
     RUN_TEST(test_nested_logical_operators);
     RUN_TEST(test_all_comparison_operators);
     RUN_TEST(test_where_expression_memory_management);
+
+    /* P4.2: JOIN AST Nodes */
+    RUN_TEST(test_qualified_identifier_node_create);
+    RUN_TEST(test_qualified_identifier_unqualified);
+    RUN_TEST(test_join_clause_node_create);
+    RUN_TEST(test_join_clause_with_simple_condition);
+    RUN_TEST(test_join_clause_with_complex_condition);
+    RUN_TEST(test_multiple_join_clauses);
+    RUN_TEST(test_select_with_join);
+    RUN_TEST(test_join_memory_cleanup);
 
     return UNITY_END();
 }
