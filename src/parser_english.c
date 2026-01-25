@@ -4,6 +4,7 @@
 #include "../include/ast.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 
 /* ============================================================
  * Forward Declarations (Internal Helpers)
@@ -19,6 +20,8 @@ static ASTNode* parse_operand(Parser* parser);
 static ASTNode* parse_condition(Parser* parser);
 static ASTNode* parse_and_expression(Parser* parser);
 static ASTNode* parse_or_expression(Parser* parser);
+static ASTNode* parse_join_on_condition(Parser* parser);
+static JoinClauseNode* parse_english_join_clause(Parser* parser);
 
 /* ============================================================
  * CREATE TABLE Parser
@@ -346,7 +349,34 @@ static SelectNode* parse_english_select(Parser* parser) {
     }
     const char* table_name = parser_current_value(parser);
     char* table_name_copy = strdup(table_name);
+    if (!table_name_copy) {
+        if (columns) {
+            for (size_t i = 0; i < column_count; i++) {
+                free(columns[i]);
+            }
+            free(columns);
+        }
+        return NULL;
+    }
     parser_advance(parser);
+
+    // Parse optional JOIN clause(s)
+    JoinClauseNode* join = parse_english_join_clause(parser);
+
+    // Check for JOIN parsing errors
+    if (parser_has_errors(parser)) {
+        free(table_name_copy);
+        if (columns) {
+            for (size_t i = 0; i < column_count; i++) {
+                free(columns[i]);
+            }
+            free(columns);
+        }
+        if (join) {
+            ast_free((ASTNode*)join);
+        }
+        return NULL;
+    }
 
     // Parse optional WHERE clause
     ASTNode* where = parse_english_where_clause(parser);
@@ -360,6 +390,9 @@ static SelectNode* parse_english_select(Parser* parser) {
             free(columns);
         }
         free(table_name_copy);
+        if (join) {
+            ast_free((ASTNode*)join);
+        }
         if (where) {
             ast_free(where);
         }
@@ -371,15 +404,15 @@ static SelectNode* parse_english_select(Parser* parser) {
         parser_advance(parser);
     }
 
-    // Create AST node with WHERE clause
-    SelectNode* node = select_node_create(columns, column_count, table_name_copy, NULL, where);
+    // Create AST node with JOIN and WHERE clauses
+    SelectNode* node = select_node_create(columns, column_count, table_name_copy, join, where);
     free(table_name_copy);
 
     return node;
 }
 
 static char** parse_column_list(Parser* parser, size_t* count_out) {
-    // <column_name>, ...
+    // <column_name>, ... or <table.column>, ...
 
     size_t capacity = 4;
     size_t count = 0;
@@ -401,7 +434,7 @@ static char** parse_column_list(Parser* parser, size_t* count_out) {
             columns = new_columns;
         }
 
-        // Parse column name
+        // Parse column name (simple or qualified)
         if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
             parser_error(parser, "Expected column name");
             for (size_t i = 0; i < count; i++) {
@@ -410,9 +443,65 @@ static char** parse_column_list(Parser* parser, size_t* count_out) {
             free(columns);
             return NULL;
         }
-        const char* col_name = parser_current_value(parser);
-        columns[count] = strdup(col_name);
+
+        // Save first name before advancing (pointer becomes invalid after advance)
+        char* first_name = strdup(parser_current_value(parser));
+        if (!first_name) {
+            for (size_t i = 0; i < count; i++) {
+                free(columns[i]);
+            }
+            free(columns);
+            return NULL;
+        }
         parser_advance(parser);
+
+        // Check for DOT (table.column pattern)
+        if (parser_match(parser, TOKEN_DOT)) {
+            parser_advance(parser);  // Consume DOT
+
+            // Expect column name
+            if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+                parser_error(parser, "Expected column name after '.'");
+                free(first_name);
+                for (size_t i = 0; i < count; i++) {
+                    free(columns[i]);
+                }
+                free(columns);
+                return NULL;
+            }
+
+            // Save column name before advancing (pointer becomes invalid after advance)
+            char* column_name = strdup(parser_current_value(parser));
+            if (!column_name) {
+                free(first_name);
+                for (size_t i = 0; i < count; i++) {
+                    free(columns[i]);
+                }
+                free(columns);
+                return NULL;
+            }
+            parser_advance(parser);
+
+            // Create "table.column" string
+            size_t len = strlen(first_name) + 1 + strlen(column_name) + 1;  // +1 for dot, +1 for null
+            char* qualified = malloc(len);
+            if (!qualified) {
+                free(first_name);
+                free(column_name);
+                for (size_t i = 0; i < count; i++) {
+                    free(columns[i]);
+                }
+                free(columns);
+                return NULL;
+            }
+            snprintf(qualified, len, "%s.%s", first_name, column_name);
+            free(first_name);    // No longer needed
+            free(column_name);   // No longer needed
+            columns[count] = qualified;
+        } else {
+            // Simple column name (already have a copy in first_name)
+            columns[count] = first_name;
+        }
 
         count++;
 
@@ -458,17 +547,57 @@ static Value* parse_single_value(Parser* parser) {
 
 /**
  * Parse an operand (column name or literal value).
- * Returns: ASTNode* (IDENTIFIER or LITERAL)
+ *
+ * Supports qualified identifiers: table.column
+ * Returns: ASTNode* (IDENTIFIER, QUALIFIED_IDENTIFIER, or LITERAL)
  */
 static ASTNode* parse_operand(Parser* parser) {
     TokenType type = parser_current_type(parser);
 
-    // Case 1: Column identifier
+    // Case 1: Column identifier (simple or qualified)
     if (type == TOKEN_IDENTIFIER) {
-        const char* name = parser_current_value(parser);
-        ASTNode* node = (ASTNode*)identifier_node_create(name);
+        // Save first name before advancing (pointer becomes invalid after advance)
+        char* first_name = strdup(parser_current_value(parser));
+        if (!first_name) {
+            parser_error(parser, "Memory allocation failed");
+            return NULL;
+        }
         parser_advance(parser);
-        return node;
+
+        // Check for DOT (table.column pattern)
+        if (parser_match(parser, TOKEN_DOT)) {
+            parser_advance(parser);  // Consume DOT
+
+            // Expect column name
+            if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+                parser_error(parser, "Expected column name after '.'");
+                free(first_name);
+                return NULL;
+            }
+
+            // Save column name before advancing (pointer becomes invalid after advance)
+            char* column_name = strdup(parser_current_value(parser));
+            if (!column_name) {
+                parser_error(parser, "Memory allocation failed");
+                free(first_name);
+                return NULL;
+            }
+            parser_advance(parser);
+
+            // Create qualified identifier: table.column
+            ASTNode* node = (ASTNode*)qualified_identifier_node_create(
+                first_name,    // table name
+                column_name    // column name
+            );
+            free(first_name);    // qualified_identifier_node_create copies it
+            free(column_name);   // qualified_identifier_node_create copies it
+            return node;
+        } else {
+            // Simple identifier (unqualified column)
+            ASTNode* node = (ASTNode*)identifier_node_create(first_name);
+            free(first_name);  // identifier_node_create copies it
+            return node;
+        }
     }
 
     // Case 2: Integer literal
@@ -607,6 +736,129 @@ static ASTNode* parse_english_where_clause(Parser* parser) {
     }
 
     return where_expr;
+}
+
+/* ============================================================
+ * JOIN Clause Parser (P4.3)
+ * ============================================================ */
+
+/**
+ * Parse JOIN ON condition.
+ *
+ * Grammar:
+ *   ON <or_expression>
+ *
+ * Example: ON users.id = orders.user_id
+ * Example: ON users.id = orders.user_id AND orders.amount > 100
+ *
+ * @param parser Parser state
+ * @return ASTNode* representing the ON condition, or NULL on error
+ */
+static ASTNode* parse_join_on_condition(Parser* parser) {
+    // Expect ON keyword
+    if (parser_expect(parser, TOKEN_ON) != STATUS_SUCCESS) {
+        parser_error(parser, "Expected ON keyword in JOIN clause");
+        return NULL;
+    }
+
+    // Parse condition expression (reuse existing expression parser)
+    // This supports: OR > AND > comparisons
+    ASTNode* condition = parse_or_expression(parser);
+
+    if (!condition) {
+        parser_error(parser, "Invalid condition after ON keyword");
+        return NULL;
+    }
+
+    return condition;
+}
+
+/**
+ * Parse optional JOIN clause(s).
+ *
+ * Grammar:
+ *   [INNER] JOIN <table_name> ON <condition> [JOIN ...]
+ *
+ * Examples:
+ *   INNER JOIN orders ON users.id = orders.user_id
+ *   JOIN orders ON users.id = orders.user_id
+ *   JOIN orders ON users.id = orders.user_id JOIN products ON orders.product_id = products.id
+ *
+ * @param parser Parser state
+ * @return JoinClauseNode* representing JOIN chain, or NULL if no JOIN
+ */
+static JoinClauseNode* parse_english_join_clause(Parser* parser) {
+    JoinClauseNode* join_chain = NULL;
+    JoinClauseNode* last_join = NULL;
+
+    // Loop to handle multiple JOINs
+    while (true) {
+        // Check for optional INNER keyword
+        if (parser_match(parser, TOKEN_INNER)) {
+            parser_advance(parser);
+        }
+
+        // Check for JOIN keyword
+        if (!parser_match(parser, TOKEN_JOIN)) {
+            // No (more) JOIN clauses
+            break;
+        }
+        parser_advance(parser);  // Consume JOIN
+
+        // Parse joined table name
+        if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+            parser_error(parser, "Expected table name after JOIN keyword");
+            // Cleanup chain
+            if (join_chain) {
+                ast_free((ASTNode*)join_chain);
+            }
+            return NULL;
+        }
+
+        char* table_name = strdup(parser_current_value(parser));
+        if (!table_name) {
+            parser_error(parser, "Memory allocation failed");
+            if (join_chain) ast_free((ASTNode*)join_chain);
+            return NULL;
+        }
+        parser_advance(parser);
+
+        // Parse ON condition
+        ASTNode* on_condition = parse_join_on_condition(parser);
+        if (!on_condition) {
+            free(table_name);
+            if (join_chain) ast_free((ASTNode*)join_chain);
+            return NULL;
+        }
+
+        // Create JOIN clause node
+        JoinClauseNode* join_node = join_clause_node_create(
+            table_name,
+            on_condition
+        );
+        free(table_name);  // join_clause_node_create copies it
+
+        if (!join_node) {
+            parser_error(parser, "Failed to create JOIN clause node");
+            // Note: join_clause_node_create takes ownership of on_condition
+            // So we don't free it here (it was already freed or never allocated)
+            if (join_chain) ast_free((ASTNode*)join_chain);
+            return NULL;
+        }
+
+        // Add to chain
+        if (!join_chain) {
+            // First JOIN
+            join_chain = join_node;
+            last_join = join_node;
+        } else {
+            // Subsequent JOIN - append to chain
+            last_join->next = join_node;
+            last_join = join_node;
+        }
+    }
+
+    return join_chain;  // May be NULL if no JOIN found
 }
 
 /* ============================================================

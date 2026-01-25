@@ -1288,6 +1288,228 @@ void test_parse_korean_select_without_where(void) {
 }
 
 /* ============================================================
+ * Test Cases: P4.3 - JOIN Clause (English)
+ * ============================================================ */
+
+void test_parse_english_inner_join_basic(void) {
+    const char* sql = "SELECT * FROM users INNER JOIN orders ON users.id = orders.user_id";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+
+    SelectNode* select = (SelectNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", select->table_name);
+    TEST_ASSERT_NOT_NULL(select->join_clause);
+
+    // Verify JOIN
+    JoinClauseNode* join = select->join_clause;
+    TEST_ASSERT_EQUAL(AST_JOIN_CLAUSE, join->type);
+    TEST_ASSERT_EQUAL_STRING("orders", join->table_name);
+    TEST_ASSERT_NOT_NULL(join->on_condition);
+    TEST_ASSERT_NULL(join->next);  // No additional JOINs
+
+    // Verify ON condition: users.id = orders.user_id
+    ConditionNode* cond = (ConditionNode*)join->on_condition;
+    TEST_ASSERT_EQUAL(AST_CONDITION, cond->type);
+    TEST_ASSERT_EQUAL(TOKEN_EQUALS, cond->operator);
+
+    // Left operand: users.id
+    QualifiedIdentifierNode* left = (QualifiedIdentifierNode*)cond->left_operand;
+    TEST_ASSERT_EQUAL(AST_QUALIFIED_IDENTIFIER, left->type);
+    TEST_ASSERT_EQUAL_STRING("users", left->table_name);
+    TEST_ASSERT_EQUAL_STRING("id", left->column_name);
+
+    // Right operand: orders.user_id
+    QualifiedIdentifierNode* right = (QualifiedIdentifierNode*)cond->right_operand;
+    TEST_ASSERT_EQUAL(AST_QUALIFIED_IDENTIFIER, right->type);
+    TEST_ASSERT_EQUAL_STRING("orders", right->table_name);
+    TEST_ASSERT_EQUAL_STRING("user_id", right->column_name);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_english_join_concise(void) {
+    const char* sql = "SELECT * FROM users JOIN orders ON users.id = orders.user_id";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+
+    // Should work the same as INNER JOIN
+    TEST_ASSERT_NOT_NULL(select->join_clause);
+    TEST_ASSERT_EQUAL_STRING("orders", select->join_clause->table_name);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_english_join_with_projection(void) {
+    const char* sql = "SELECT users.name, orders.amount FROM users JOIN orders ON users.id = orders.user_id";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+
+    // Verify column projection (qualified columns)
+    TEST_ASSERT_EQUAL(2, select->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.name", select->columns[0]);
+    TEST_ASSERT_EQUAL_STRING("orders.amount", select->columns[1]);
+
+    // Verify JOIN exists
+    TEST_ASSERT_NOT_NULL(select->join_clause);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_english_join_with_where(void) {
+    const char* sql = "SELECT * FROM users JOIN orders ON users.id = orders.user_id WHERE users.age > 20";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+
+    // Verify JOIN
+    TEST_ASSERT_NOT_NULL(select->join_clause);
+    TEST_ASSERT_EQUAL_STRING("orders", select->join_clause->table_name);
+
+    // Verify WHERE (should exist after JOIN)
+    TEST_ASSERT_NOT_NULL(select->where);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_english_join_complex_on(void) {
+    const char* sql = "SELECT * FROM users JOIN orders ON users.id = orders.user_id AND orders.amount > 100";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+
+    JoinClauseNode* join = select->join_clause;
+    TEST_ASSERT_NOT_NULL(join);
+
+    // ON condition should be LOGICAL_OP (AND)
+    LogicalOpNode* logical = (LogicalOpNode*)join->on_condition;
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, logical->type);
+    TEST_ASSERT_EQUAL(TOKEN_AND, logical->operator);
+
+    // Left: users.id = orders.user_id
+    TEST_ASSERT_EQUAL(AST_CONDITION, logical->left_condition->type);
+
+    // Right: orders.amount > 100
+    TEST_ASSERT_EQUAL(AST_CONDITION, logical->right_condition->type);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_english_multiple_joins(void) {
+    const char* sql = "SELECT * FROM users "
+                      "JOIN orders ON users.id = orders.user_id "
+                      "JOIN products ON orders.product_id = products.id";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+
+    JoinClauseNode* join1 = select->join_clause;
+    TEST_ASSERT_NOT_NULL(join1);
+    TEST_ASSERT_EQUAL_STRING("orders", join1->table_name);
+
+    // Second JOIN in chain
+    JoinClauseNode* join2 = join1->next;
+    TEST_ASSERT_NOT_NULL(join2);
+    TEST_ASSERT_EQUAL_STRING("products", join2->table_name);
+
+    // No third JOIN
+    TEST_ASSERT_NULL(join2->next);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_qualified_identifier(void) {
+    const char* sql = "SELECT users.name FROM users";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+
+    // Column should be "users.name"
+    TEST_ASSERT_EQUAL(1, select->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.name", select->columns[0]);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+void test_parse_english_join_missing_on(void) {
+    const char* sql = "SELECT * FROM users JOIN orders";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    // Should fail to parse
+    TEST_ASSERT_NULL(ast);
+    TEST_ASSERT_TRUE(parser_has_errors(parser));
+
+    parser_free(parser);
+}
+
+void test_parse_english_join_missing_table(void) {
+    const char* sql = "SELECT * FROM users JOIN";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NULL(ast);
+    TEST_ASSERT_TRUE(parser_has_errors(parser));
+
+    parser_free(parser);
+}
+
+void test_parse_english_join_invalid_condition(void) {
+    const char* sql = "SELECT * FROM users JOIN orders ON";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NULL(ast);
+    TEST_ASSERT_TRUE(parser_has_errors(parser));
+
+    parser_free(parser);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -1385,6 +1607,18 @@ int main(void) {
     RUN_TEST(test_parse_korean_update_with_where_complex);
     RUN_TEST(test_parse_korean_delete_with_where_complex);
     RUN_TEST(test_parse_korean_select_without_where);
+
+    /* P4.3: JOIN Clause (English) */
+    RUN_TEST(test_parse_english_inner_join_basic);
+    RUN_TEST(test_parse_english_join_concise);
+    RUN_TEST(test_parse_english_join_with_projection);
+    RUN_TEST(test_parse_english_join_with_where);
+    RUN_TEST(test_parse_english_join_complex_on);
+    RUN_TEST(test_parse_english_multiple_joins);
+    RUN_TEST(test_parse_qualified_identifier);
+    RUN_TEST(test_parse_english_join_missing_on);
+    RUN_TEST(test_parse_english_join_missing_table);
+    RUN_TEST(test_parse_english_join_invalid_condition);
 
     return UNITY_END();
 }

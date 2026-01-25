@@ -433,14 +433,9 @@ SelectNode* select_node_create(char** columns,
             }
             free(columns);
         }
-        // Free JOIN chain
+        // Free JOIN chain (ast_free handles the chain recursively)
         if (join_clause) {
-            JoinClauseNode* current = join_clause;
-            while (current) {
-                JoinClauseNode* next = current->next;
-                ast_free((ASTNode*)current);
-                current = next;
-            }
+            ast_free((ASTNode*)join_clause);
         }
         ast_free(where);
         return NULL;
@@ -457,13 +452,9 @@ SelectNode* select_node_create(char** columns,
             }
             free(columns);
         }
+        // Free JOIN chain (ast_free handles the chain recursively)
         if (join_clause) {
-            JoinClauseNode* current = join_clause;
-            while (current) {
-                JoinClauseNode* next = current->next;
-                ast_free((ASTNode*)current);
-                current = next;
-            }
+            ast_free((ASTNode*)join_clause);
         }
         ast_free(where);
         return NULL;
@@ -626,13 +617,9 @@ void ast_free(ASTNode* node) {
                 free(sel->columns);
             }
             // Free JOIN chain
+            // Free JOIN chain (ast_free handles the chain recursively)
             if (sel->join_clause) {
-                JoinClauseNode* current = sel->join_clause;
-                while (current) {
-                    JoinClauseNode* next = current->next;
-                    ast_free((ASTNode*)current);
-                    current = next;
-                }
+                ast_free((ASTNode*)sel->join_clause);
             }
             if (sel->where) {
                 ast_free(sel->where);
