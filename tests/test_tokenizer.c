@@ -625,6 +625,309 @@ void test_tokenize_where_with_korean_logical_ops(void) {
 }
 
 /* ============================================================
+ * Test Cases: P4.1 - JOIN Keywords
+ * ============================================================ */
+
+/* Test basic English JOIN keywords */
+void test_tokenize_english_join_keywords(void) {
+    const char* input = "JOIN INNER ON";
+    Tokenizer* tokenizer = NULL;
+    tokenizer_init(input, &tokenizer);
+
+    TokenType expected[] = {
+        TOKEN_JOIN,
+        TOKEN_INNER,
+        TOKEN_ON,
+        TOKEN_EOF
+    };
+
+    for (int i = 0; i < 4; i++) {
+        Token* token = tokenizer_next_token(tokenizer);
+        TEST_ASSERT_NOT_NULL(token);
+        TEST_ASSERT_EQUAL(expected[i], token->type);
+        token_free(token);
+    }
+
+    tokenizer_free(tokenizer);
+}
+
+/* Test case-insensitive JOIN keywords */
+void test_tokenize_join_case_insensitive(void) {
+    const char* input = "join JOIN Join inner INNER Inner on ON On";
+    Tokenizer* tokenizer = NULL;
+    tokenizer_init(input, &tokenizer);
+
+    TokenType expected[] = {
+        TOKEN_JOIN, TOKEN_JOIN, TOKEN_JOIN,
+        TOKEN_INNER, TOKEN_INNER, TOKEN_INNER,
+        TOKEN_ON, TOKEN_ON, TOKEN_ON,
+        TOKEN_EOF
+    };
+
+    for (int i = 0; i < 10; i++) {
+        Token* token = tokenizer_next_token(tokenizer);
+        TEST_ASSERT_NOT_NULL(token);
+        TEST_ASSERT_EQUAL(expected[i], token->type);
+        token_free(token);
+    }
+
+    tokenizer_free(tokenizer);
+}
+
+/* Test Korean JOIN keywords */
+void test_tokenize_korean_join_keywords(void) {
+    const char* input = "결합 내부결합 하여 와 과";
+    Tokenizer* tokenizer = NULL;
+    tokenizer_init(input, &tokenizer);
+
+    TokenType expected[] = {
+        TOKEN_결합,
+        TOKEN_내부결합,
+        TOKEN_하여,
+        TOKEN_와,
+        TOKEN_과,
+        TOKEN_EOF
+    };
+
+    for (int i = 0; i < 6; i++) {
+        Token* token = tokenizer_next_token(tokenizer);
+        TEST_ASSERT_NOT_NULL(token);
+        TEST_ASSERT_EQUAL(expected[i], token->type);
+        token_free(token);
+    }
+
+    tokenizer_free(tokenizer);
+}
+
+/* Test Korean JOIN Variant 1: 로 결합하여 */
+void test_tokenize_korean_join_variant1(void) {
+    const char* input = "users.id = orders.user_id 로 결합하여";
+    Tokenizer* tokenizer = NULL;
+    tokenizer_init(input, &tokenizer);
+
+    TokenType expected[] = {
+        TOKEN_IDENTIFIER,    // users
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // id
+        TOKEN_EQUALS,        // =
+        TOKEN_IDENTIFIER,    // orders
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // user_id
+        TOKEN_로,            // 로
+        TOKEN_결합,          // 결합
+        TOKEN_하여,          // 하여
+        TOKEN_EOF
+    };
+
+    for (int i = 0; i < 11; i++) {
+        Token* token = tokenizer_next_token(tokenizer);
+        TEST_ASSERT_NOT_NULL(token);
+        TEST_ASSERT_EQUAL(expected[i], token->type);
+        token_free(token);
+    }
+
+    tokenizer_free(tokenizer);
+}
+
+/* Test Korean JOIN Variant 2: 로 내부결합하여 */
+void test_tokenize_korean_join_variant2(void) {
+    const char* input = "users.id = orders.user_id 로 내부결합하여";
+    Tokenizer* tokenizer = NULL;
+    tokenizer_init(input, &tokenizer);
+
+    TokenType expected[] = {
+        TOKEN_IDENTIFIER,    // users
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // id
+        TOKEN_EQUALS,        // =
+        TOKEN_IDENTIFIER,    // orders
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // user_id
+        TOKEN_로,            // 로
+        TOKEN_내부결합,      // 내부결합
+        TOKEN_하여,          // 하여
+        TOKEN_EOF
+    };
+
+    for (int i = 0; i < 11; i++) {
+        Token* token = tokenizer_next_token(tokenizer);
+        TEST_ASSERT_NOT_NULL(token);
+        TEST_ASSERT_EQUAL(expected[i], token->type);
+        token_free(token);
+    }
+
+    tokenizer_free(tokenizer);
+}
+
+/* Test Korean JOIN Variant 3: 로 INNER JOIN하여 */
+void test_tokenize_korean_join_variant3(void) {
+    const char* input = "users.id = orders.user_id 로 INNER JOIN하여";
+    Tokenizer* tokenizer = NULL;
+    tokenizer_init(input, &tokenizer);
+
+    TokenType expected[] = {
+        TOKEN_IDENTIFIER,    // users
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // id
+        TOKEN_EQUALS,        // =
+        TOKEN_IDENTIFIER,    // orders
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // user_id
+        TOKEN_로,            // 로
+        TOKEN_INNER,         // INNER
+        TOKEN_JOIN,          // JOIN
+        TOKEN_하여,          // 하여
+        TOKEN_EOF
+    };
+
+    for (int i = 0; i < 12; i++) {
+        Token* token = tokenizer_next_token(tokenizer);
+        TEST_ASSERT_NOT_NULL(token);
+        TEST_ASSERT_EQUAL(expected[i], token->type);
+        token_free(token);
+    }
+
+    tokenizer_free(tokenizer);
+}
+
+/* Test Korean JOIN Variant 4: 로 JOIN하여 */
+void test_tokenize_korean_join_variant4(void) {
+    const char* input = "users.id = orders.user_id 로 JOIN하여";
+    Tokenizer* tokenizer = NULL;
+    tokenizer_init(input, &tokenizer);
+
+    TokenType expected[] = {
+        TOKEN_IDENTIFIER,    // users
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // id
+        TOKEN_EQUALS,        // =
+        TOKEN_IDENTIFIER,    // orders
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // user_id
+        TOKEN_로,            // 로
+        TOKEN_JOIN,          // JOIN
+        TOKEN_하여,          // 하여
+        TOKEN_EOF
+    };
+
+    for (int i = 0; i < 11; i++) {
+        Token* token = tokenizer_next_token(tokenizer);
+        TEST_ASSERT_NOT_NULL(token);
+        TEST_ASSERT_EQUAL(expected[i], token->type);
+        token_free(token);
+    }
+
+    tokenizer_free(tokenizer);
+}
+
+/* Test complete English JOIN statement */
+void test_tokenize_english_join_statement(void) {
+    const char* input = "SELECT users.name, orders.total FROM users INNER JOIN orders ON users.id = orders.user_id";
+    Tokenizer* tokenizer = NULL;
+    tokenizer_init(input, &tokenizer);
+
+    TokenType expected[] = {
+        TOKEN_SELECT,        // SELECT
+        TOKEN_IDENTIFIER,    // users
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // name
+        TOKEN_COMMA,         // ,
+        TOKEN_IDENTIFIER,    // orders
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // total
+        TOKEN_FROM,          // FROM
+        TOKEN_IDENTIFIER,    // users
+        TOKEN_INNER,         // INNER
+        TOKEN_JOIN,          // JOIN
+        TOKEN_IDENTIFIER,    // orders
+        TOKEN_ON,            // ON
+        TOKEN_IDENTIFIER,    // users
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // id
+        TOKEN_EQUALS,        // =
+        TOKEN_IDENTIFIER,    // orders
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // user_id
+        TOKEN_EOF
+    };
+
+    for (int i = 0; i < 22; i++) {
+        Token* token = tokenizer_next_token(tokenizer);
+        TEST_ASSERT_NOT_NULL(token);
+        TEST_ASSERT_EQUAL(expected[i], token->type);
+        token_free(token);
+    }
+
+    tokenizer_free(tokenizer);
+}
+
+/* Test complete Korean JOIN statement (Variant 1) */
+void test_tokenize_korean_join_statement_variant1(void) {
+    const char* input = "users 와 orders 를 users.id = orders.user_id 로 결합하여 users.name, orders.total 조회";
+    Tokenizer* tokenizer = NULL;
+    tokenizer_init(input, &tokenizer);
+
+    TokenType expected[] = {
+        TOKEN_IDENTIFIER,    // users
+        TOKEN_와,            // 와
+        TOKEN_IDENTIFIER,    // orders
+        TOKEN_를,            // 를
+        TOKEN_IDENTIFIER,    // users
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // id
+        TOKEN_EQUALS,        // =
+        TOKEN_IDENTIFIER,    // orders
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // user_id
+        TOKEN_로,            // 로
+        TOKEN_결합,          // 결합
+        TOKEN_하여,          // 하여
+        TOKEN_IDENTIFIER,    // users
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // name
+        TOKEN_COMMA,         // ,
+        TOKEN_IDENTIFIER,    // orders
+        TOKEN_DOT,           // .
+        TOKEN_IDENTIFIER,    // total
+        TOKEN_조회,          // 조회
+        TOKEN_EOF
+    };
+
+    for (int i = 0; i < 23; i++) {
+        Token* token = tokenizer_next_token(tokenizer);
+        TEST_ASSERT_NOT_NULL(token);
+        TEST_ASSERT_EQUAL(expected[i], token->type);
+        token_free(token);
+    }
+
+    tokenizer_free(tokenizer);
+}
+
+/* Test mixed Korean JOIN variants in one query */
+void test_tokenize_join_mixed_variants(void) {
+    const char* input = "로 결합하여 로 내부결합하여 로 INNER JOIN하여 로 JOIN하여";
+    Tokenizer* tokenizer = NULL;
+    tokenizer_init(input, &tokenizer);
+
+    TokenType expected[] = {
+        TOKEN_로, TOKEN_결합, TOKEN_하여,                      // Variant 1
+        TOKEN_로, TOKEN_내부결합, TOKEN_하여,                  // Variant 2
+        TOKEN_로, TOKEN_INNER, TOKEN_JOIN, TOKEN_하여,         // Variant 3
+        TOKEN_로, TOKEN_JOIN, TOKEN_하여,                      // Variant 4
+        TOKEN_EOF
+    };
+
+    for (int i = 0; i < 14; i++) {
+        Token* token = tokenizer_next_token(tokenizer);
+        TEST_ASSERT_NOT_NULL(token);
+        TEST_ASSERT_EQUAL(expected[i], token->type);
+        token_free(token);
+    }
+
+    tokenizer_free(tokenizer);
+}
+
+/* ============================================================
  * Test Cases: Edge Cases
  * ============================================================ */
 
@@ -737,6 +1040,18 @@ int main(void) {
     /* P3.1: WHERE Keywords and Korean Logical Operators */
     RUN_TEST(test_tokenize_korean_logical_operators);
     RUN_TEST(test_tokenize_where_with_korean_logical_ops);
+
+    /* P4.1: JOIN Keywords */
+    RUN_TEST(test_tokenize_english_join_keywords);
+    RUN_TEST(test_tokenize_join_case_insensitive);
+    RUN_TEST(test_tokenize_korean_join_keywords);
+    RUN_TEST(test_tokenize_korean_join_variant1);
+    RUN_TEST(test_tokenize_korean_join_variant2);
+    RUN_TEST(test_tokenize_korean_join_variant3);
+    RUN_TEST(test_tokenize_korean_join_variant4);
+    RUN_TEST(test_tokenize_english_join_statement);
+    RUN_TEST(test_tokenize_korean_join_statement_variant1);
+    RUN_TEST(test_tokenize_join_mixed_variants);
 
     /* Edge Cases */
     RUN_TEST(test_tokenize_empty_input);

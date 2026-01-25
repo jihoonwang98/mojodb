@@ -47,6 +47,20 @@ typedef enum {
     TOKEN_그리고,              // AND (Korean)
     TOKEN_또는,                // OR (Korean)
 
+    /* English JOIN keywords (used in both English and Korean SQL) */
+    TOKEN_JOIN,                // JOIN
+    TOKEN_INNER,               // INNER
+    TOKEN_ON,                  // ON
+
+    /* Korean JOIN keywords */
+    TOKEN_결합,                // "결합" - generic join verb
+    TOKEN_내부결합,            // "내부결합" - explicit INNER join
+    TOKEN_하여,                // "하여" - connective ending
+
+    /* Korean conjunction particles */
+    TOKEN_와,                  // conjunction after vowel
+    TOKEN_과,                  // conjunction after consonant
+
     /* Korean verbs (동사) */
     TOKEN_조회,                // SELECT
     TOKEN_삽입,                // INSERT
@@ -100,6 +114,7 @@ typedef enum {
     TOKEN_NE,                  // !=
     TOKEN_GE,                  // >=
     TOKEN_LE,                  // <=
+    TOKEN_DOT,                 // . (for table.column syntax)
 } TokenType;
 
 /* ============================================================

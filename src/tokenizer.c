@@ -31,10 +31,20 @@ static const KeywordMapping KEYWORDS[] = {
     {"SET",     TOKEN_SET},
     {"AND",     TOKEN_AND},
     {"OR",      TOKEN_OR},
+    {"INNER",   TOKEN_INNER},
+    {"JOIN",    TOKEN_JOIN},
+    {"ON",      TOKEN_ON},
 
     /* Korean logical operators */
     {"그리고",  TOKEN_그리고},
     {"또는",    TOKEN_또는},
+
+    /* Korean JOIN keywords */
+    {"결합",    TOKEN_결합},
+    {"내부결합", TOKEN_내부결합},
+    {"하여",    TOKEN_하여},
+    {"와",      TOKEN_와},
+    {"과",      TOKEN_과},
 
     /* English data types */
     {"INTEGER", TOKEN_TYPE_INTEGER},
@@ -417,6 +427,7 @@ static Token* parse_operator(Tokenizer* tokenizer) {
             case '=': type = TOKEN_EQUALS; break;
             case '>': type = TOKEN_GT; break;
             case '<': type = TOKEN_LT; break;
+            case '.': type = TOKEN_DOT; break;
             default:
                 type = TOKEN_ERROR;
                 break;
@@ -486,7 +497,8 @@ Token* tokenizer_next_token(Tokenizer* tokenizer) {
     // Operators and punctuation
     if (current == '*' || current == ',' || current == ';' ||
         current == '(' || current == ')' || current == '=' ||
-        current == '>' || current == '<' || current == '!') {
+        current == '>' || current == '<' || current == '!' ||
+        current == '.') {
         return parse_operator(tokenizer);
     }
 
@@ -559,6 +571,14 @@ const char* token_type_name(TokenType type) {
         case TOKEN_OR: return "OR";
         case TOKEN_그리고: return "그리고";
         case TOKEN_또는: return "또는";
+        case TOKEN_JOIN: return "JOIN";
+        case TOKEN_INNER: return "INNER";
+        case TOKEN_ON: return "ON";
+        case TOKEN_결합: return "결합";
+        case TOKEN_내부결합: return "내부결합";
+        case TOKEN_하여: return "하여";
+        case TOKEN_와: return "와";
+        case TOKEN_과: return "과";
 
         case TOKEN_조회: return "조회";
         case TOKEN_삽입: return "삽입";
@@ -599,6 +619,7 @@ const char* token_type_name(TokenType type) {
         case TOKEN_NE: return "NE";
         case TOKEN_GE: return "GE";
         case TOKEN_LE: return "LE";
+        case TOKEN_DOT: return "DOT";
 
         default: return "UNKNOWN";
     }
