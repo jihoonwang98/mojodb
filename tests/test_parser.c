@@ -1510,6 +1510,208 @@ void test_parse_english_join_invalid_condition(void) {
 }
 
 /* ============================================================
+ * Test Cases: P4.4 - JOIN Clause (Korean)
+ * ============================================================ */
+
+// 1. Pure Korean (Concise): 결합하여
+void test_parse_korean_join_concise(void) {
+    const char* sql = "users에서 users와 orders를 users.id = orders.user_id로 결합하여 모든 컬럼 조회";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+
+    SelectNode* select = (SelectNode*)ast;
+    TEST_ASSERT_EQUAL_STRING("users", select->table_name);
+    TEST_ASSERT_NOT_NULL(select->join_clause);
+
+    JoinClauseNode* join = select->join_clause;
+    TEST_ASSERT_EQUAL_STRING("orders", join->table_name);
+    TEST_ASSERT_NOT_NULL(join->on_condition);
+    TEST_ASSERT_NULL(join->next);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+// 2. Pure Korean (Explicit): 내부결합하여
+void test_parse_korean_join_explicit(void) {
+    const char* sql = "users에서 users와 orders를 users.id = orders.user_id로 내부결합하여 모든 컬럼 조회";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+
+    // Should generate identical AST to 결합하여
+    TEST_ASSERT_NOT_NULL(select->join_clause);
+    TEST_ASSERT_EQUAL_STRING("orders", select->join_clause->table_name);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+// 3. English Keywords (Explicit): INNER JOIN하여
+void test_parse_korean_join_inner_join_keyword(void) {
+    const char* sql = "users에서 users와 orders를 users.id = orders.user_id로 INNER JOIN하여 모든 컬럼 조회";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+    TEST_ASSERT_NOT_NULL(select->join_clause);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+// 4. English Keywords (Concise): JOIN하여
+void test_parse_korean_join_join_keyword(void) {
+    const char* sql = "users에서 users와 orders를 users.id = orders.user_id로 JOIN하여 모든 컬럼 조회";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+    TEST_ASSERT_NOT_NULL(select->join_clause);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+// 5. JOIN with column projection
+void test_parse_korean_join_with_projection(void) {
+    const char* sql = "users에서 users와 orders를 users.id = orders.user_id로 결합하여 users.name, orders.amount 조회";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+
+    // Verify qualified columns
+    TEST_ASSERT_EQUAL(2, select->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.name", select->columns[0]);
+    TEST_ASSERT_EQUAL_STRING("orders.amount", select->columns[1]);
+
+    TEST_ASSERT_NOT_NULL(select->join_clause);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+// 6. JOIN with WHERE clause
+void test_parse_korean_join_with_where(void) {
+    const char* sql = "users에서 users와 orders를 users.id = orders.user_id로 결합하여 users.age > 20인 모든 컬럼 조회";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+
+    // Verify JOIN
+    TEST_ASSERT_NOT_NULL(select->join_clause);
+
+    // Verify WHERE (uses "인" particle)
+    TEST_ASSERT_NOT_NULL(select->where);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+// 7. Complex ON condition (AND)
+void test_parse_korean_join_complex_on(void) {
+    const char* sql = "users에서 users와 orders를 users.id = orders.user_id AND orders.amount > 100로 결합하여 모든 컬럼 조회";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+
+    JoinClauseNode* join = select->join_clause;
+    TEST_ASSERT_NOT_NULL(join);
+
+    // ON condition should be LOGICAL_OP
+    LogicalOpNode* logical = (LogicalOpNode*)join->on_condition;
+    TEST_ASSERT_EQUAL(AST_LOGICAL_OP, logical->type);
+    TEST_ASSERT_EQUAL(TOKEN_AND, logical->operator);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+// 8. Multiple JOINs (3 tables)
+void test_parse_korean_multiple_joins(void) {
+    const char* sql = "users에서 "
+                      "users와 orders를 users.id = orders.user_id로 결합하여 "
+                      "users와 products를 orders.product_id = products.id로 결합하여 "
+                      "모든 컬럼 조회";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NOT_NULL(ast);
+    SelectNode* select = (SelectNode*)ast;
+
+    JoinClauseNode* join1 = select->join_clause;
+    TEST_ASSERT_NOT_NULL(join1);
+    TEST_ASSERT_EQUAL_STRING("orders", join1->table_name);
+
+    // Second JOIN
+    JoinClauseNode* join2 = join1->next;
+    TEST_ASSERT_NOT_NULL(join2);
+    TEST_ASSERT_EQUAL_STRING("products", join2->table_name);
+
+    TEST_ASSERT_NULL(join2->next);
+
+    ast_free(ast);
+    parser_free(parser);
+}
+
+// 9. Error: Missing 로 particle
+void test_parse_korean_join_missing_ro(void) {
+    const char* sql = "users에서 users와 orders를 users.id = orders.user_id 결합하여 모든 컬럼 조회";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NULL(ast);
+    TEST_ASSERT_TRUE(parser_has_errors(parser));
+
+    parser_free(parser);
+}
+
+// 10. Error: Missing JOIN verb
+void test_parse_korean_join_missing_verb(void) {
+    const char* sql = "users에서 users와 orders를 users.id = orders.user_id로 모든 컬럼 조회";
+
+    Parser* parser = NULL;
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+
+    TEST_ASSERT_NULL(ast);
+    TEST_ASSERT_TRUE(parser_has_errors(parser));
+
+    parser_free(parser);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -1619,6 +1821,18 @@ int main(void) {
     RUN_TEST(test_parse_english_join_missing_on);
     RUN_TEST(test_parse_english_join_missing_table);
     RUN_TEST(test_parse_english_join_invalid_condition);
+
+    /* P4.4: JOIN Clause (Korean) */
+    RUN_TEST(test_parse_korean_join_concise);
+    RUN_TEST(test_parse_korean_join_explicit);
+    RUN_TEST(test_parse_korean_join_inner_join_keyword);
+    RUN_TEST(test_parse_korean_join_join_keyword);
+    RUN_TEST(test_parse_korean_join_with_projection);
+    RUN_TEST(test_parse_korean_join_with_where);
+    RUN_TEST(test_parse_korean_join_complex_on);
+    RUN_TEST(test_parse_korean_multiple_joins);
+    RUN_TEST(test_parse_korean_join_missing_ro);
+    RUN_TEST(test_parse_korean_join_missing_verb);
 
     return UNITY_END();
 }
