@@ -22,14 +22,14 @@ typedef enum {
 } DataType;
 
 /* Maximum length for TEXT values
- * Reduced from 4096 to 4000 to ensure a cell fits in one page.
- * Cell size calculation:
+ * Set to 1000 to support tables with multiple TEXT columns.
+ * Cell size calculation (worst case: 1 INTEGER + 3 TEXT columns):
  * - Cell header: 12 bytes (8-byte key + 4-byte payload_size)
- * - Payload (worst case: 1 INTEGER + 1 TEXT): 8 + (4 + 4000) = 4012 bytes
- * - Total cell: 12 + 4012 = 4024 bytes
- * - With cell pointer (2 bytes): 4026 bytes < 4078 bytes (page usable space)
+ * - Payload: 8 + 3*(4 + 1000) = 8 + 3012 = 3020 bytes
+ * - Total cell: 12 + 3020 = 3032 bytes
+ * - With cell pointer (2 bytes): 3034 bytes < 4078 bytes (page usable space)
  */
-#define MAX_TEXT_LENGTH 4000
+#define MAX_TEXT_LENGTH 1000
 
 /* ============================================================
  * Status Codes

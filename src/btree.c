@@ -1632,8 +1632,14 @@ Status btree_delete(BTree* btree, BTreeKey key) {
                     // Decrement cell count
                     page.generic.header.cell_count--;
 
+                    // If page becomes empty, reset cell_content_offset to avoid
+                    // incorrect space calculations on subsequent inserts
+                    if (page.generic.header.cell_count == 0) {
+                        page.generic.header.cell_content_offset = PAGE_SIZE;
+                    }
+
                     // Note: We're not reclaiming the cell content space or
-                    // adjusting cell_content_offset. This creates fragmentation,
+                    // adjusting cell_content_offset for non-empty pages. This creates fragmentation,
                     // but keeps the implementation simple. A full implementation
                     // would defragment or compact the page.
 
