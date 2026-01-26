@@ -27,7 +27,7 @@ void test_data_type_name(void) {
 
 void test_data_type_size(void) {
     TEST_ASSERT_EQUAL(8, data_type_size(TYPE_INTEGER));
-    TEST_ASSERT_EQUAL(4004, data_type_size(TYPE_TEXT));  // 4 + 4000
+    TEST_ASSERT_EQUAL(1004, data_type_size(TYPE_TEXT));  // 4 + 1000
     TEST_ASSERT_EQUAL(0, data_type_size(999));
 }
 
@@ -62,7 +62,7 @@ void test_schema_create_simple(void) {
     TEST_ASSERT_EQUAL(8, schema->columns[1].offset);  // After INTEGER (8 bytes)
 
     // Check row size
-    TEST_ASSERT_EQUAL(8 + 4004, schema->row_size);  // INTEGER + TEXT
+    TEST_ASSERT_EQUAL(8 + 1004, schema->row_size);  // INTEGER + TEXT
 
     schema_free(schema);
 }
@@ -105,11 +105,11 @@ void test_schema_create_multiple_columns(void) {
     // Check offsets
     TEST_ASSERT_EQUAL(0, schema->columns[0].offset);           // id at 0
     TEST_ASSERT_EQUAL(8, schema->columns[1].offset);           // name at 8
-    TEST_ASSERT_EQUAL(8 + 4004, schema->columns[2].offset);    // price at 4012
-    TEST_ASSERT_EQUAL(8 + 4004 + 8, schema->columns[3].offset); // description at 4020
+    TEST_ASSERT_EQUAL(8 + 1004, schema->columns[2].offset);    // price at 1012
+    TEST_ASSERT_EQUAL(8 + 1004 + 8, schema->columns[3].offset); // description at 1020
 
     // Check row size: INTEGER + TEXT + INTEGER + TEXT
-    TEST_ASSERT_EQUAL(8 + 4004 + 8 + 4004, schema->row_size);
+    TEST_ASSERT_EQUAL(8 + 1004 + 8 + 1004, schema->row_size);
 
     schema_free(schema);
 }
