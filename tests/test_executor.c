@@ -521,7 +521,7 @@ void test_execute_select_all_columns(void) {
     free(create_node.columns);
 
     // SELECT * FROM employees
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;  // SELECT *
@@ -562,7 +562,7 @@ void test_execute_select_specific_columns(void) {
     free(create_node.columns);
 
     // SELECT title FROM books
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.column_count = 1;
     select_node.columns = malloc(1 * sizeof(char*));
@@ -584,7 +584,7 @@ void test_execute_select_specific_columns(void) {
 
 void test_execute_select_table_not_found(void) {
     // SELECT * FROM nonexistent
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -615,7 +615,7 @@ void test_execute_select_invalid_column(void) {
     free(create_node.columns);
 
     // SELECT invalid_column FROM products2
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.column_count = 1;
     select_node.columns = malloc(1 * sizeof(char*));
@@ -701,7 +701,7 @@ void test_execute_update_simple(void) {
     execute_result_free(update_result);
 
     // Verify update with SELECT
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -830,7 +830,7 @@ void test_update_where_no_match(void) {
     execute_result_free(result);
 
     // Verify all original rows unchanged
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -910,7 +910,7 @@ void test_update_where_all_rows_match(void) {
     execute_result_free(result);
 
     // Verify all rows updated
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -946,7 +946,7 @@ void test_update_without_where(void) {
     execute_result_free(result);
 
     // Verify all rows updated
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -987,7 +987,7 @@ void test_update_where_multiple_rows(void) {
     execute_result_free(result);
 
     // Verify correct rows updated
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1057,7 +1057,7 @@ void test_update_where_text_comparison(void) {
     execute_result_free(result);
 
     // Verify all ages updated
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1123,7 +1123,7 @@ void test_update_where_nested_complex(void) {
     execute_result_free(result);
 
     // Verify correct rows updated
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1202,7 +1202,7 @@ void test_update_where_large_table(void) {
     execute_result_free(result);
 
     // Verify row count
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1290,7 +1290,7 @@ void test_execute_delete_simple(void) {
     execute_result_free(delete_result);
 
     // Verify deletion with SELECT
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1367,7 +1367,7 @@ void test_execute_delete_all_rows(void) {
     execute_result_free(delete_result);
 
     // Verify all rows deleted
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1407,7 +1407,7 @@ void test_delete_where_no_match(void) {
     execute_result_free(result);
 
     // Verify all 3 rows still exist
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1442,7 +1442,7 @@ void test_delete_where_multiple_rows(void) {
     execute_result_free(result);
 
     // Verify only Charlie remains
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1479,7 +1479,7 @@ void test_delete_where_korean(void) {
     execute_result_free(result);
 
     // Verify Alice and Bob remain
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1514,7 +1514,7 @@ void test_delete_where_text_comparison(void) {
     execute_result_free(result);
 
     // Verify only Charlie remains
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1568,7 +1568,7 @@ void test_delete_where_nested_complex(void) {
     execute_result_free(result);
 
     // Verify only Alice remains
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1638,7 +1638,7 @@ void test_delete_where_large_table(void) {
     execute_result_free(result);
 
     // Verify 50 rows remain
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1672,7 +1672,7 @@ void test_delete_then_reinsert(void) {
     execute_result_free(delete_result);
 
     // Verify Alice deleted
-    SelectNode select_node1;
+    SelectNode select_node1 = {0};
     select_node1.type = AST_SELECT;
     select_node1.columns = NULL;
     select_node1.column_count = 0;
@@ -1705,7 +1705,7 @@ void test_delete_then_reinsert(void) {
     execute_result_free(insert_result);
 
     // Verify new row inserted
-    SelectNode select_node2;
+    SelectNode select_node2 = {0};
     select_node2.type = AST_SELECT;
     select_node2.columns = NULL;
     select_node2.column_count = 0;
@@ -1794,7 +1794,7 @@ void test_update_primary_key_with_where(void) {
     execute_result_free(result);
 
     // Verify original row unchanged
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -1935,7 +1935,7 @@ void test_update_same_row_repeatedly(void) {
     execute_result_free(result3);
 
     // Verify final value = 30
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2046,7 +2046,7 @@ void test_update_where_persistence(void) {
     executor = executor_init(catalog, pager);
 
     // Verify update persisted
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2129,7 +2129,7 @@ void test_delete_where_invalid_column(void) {
     execute_result_free(result);
 
     // Verify all rows still exist
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2196,7 +2196,7 @@ void test_delete_where_single_row(void) {
     execute_result_free(result);
 
     // Verify table now empty
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2265,7 +2265,7 @@ void test_delete_where_large_batch(void) {
     execute_result_free(result);
 
     // Verify table empty
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2309,7 +2309,7 @@ void test_delete_where_persistence(void) {
     executor = executor_init(catalog, pager);
 
     // Verify deletion persisted (2 rows remain: id=1 and id=3)
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2345,7 +2345,7 @@ void test_delete_all_verify_empty(void) {
     execute_result_free(delete_result);
 
     // Verify table empty
-    SelectNode select_node1;
+    SelectNode select_node1 = {0};
     select_node1.type = AST_SELECT;
     select_node1.columns = NULL;
     select_node1.column_count = 0;
@@ -2378,7 +2378,7 @@ void test_delete_all_verify_empty(void) {
     execute_result_free(insert_result);
 
     // Verify insert succeeded
-    SelectNode select_node2;
+    SelectNode select_node2 = {0};
     select_node2.type = AST_SELECT;
     select_node2.columns = NULL;
     select_node2.column_count = 0;
@@ -2461,7 +2461,7 @@ void test_where_equals_integer(void) {
         (ASTNode*)literal_node_create(value_create_integer(25))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2489,7 +2489,7 @@ void test_where_not_equals_integer(void) {
         (ASTNode*)literal_node_create(value_create_integer(25))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2515,7 +2515,7 @@ void test_where_greater_than(void) {
         (ASTNode*)literal_node_create(value_create_integer(25))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2542,7 +2542,7 @@ void test_where_less_than(void) {
         (ASTNode*)literal_node_create(value_create_integer(25))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2569,7 +2569,7 @@ void test_where_greater_equal(void) {
         (ASTNode*)literal_node_create(value_create_integer(25))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2595,7 +2595,7 @@ void test_where_less_equal(void) {
         (ASTNode*)literal_node_create(value_create_integer(25))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2623,7 +2623,7 @@ void test_where_equals_text(void) {
         (ASTNode*)literal_node_create(value_create_text("Alice"))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2650,7 +2650,7 @@ void test_where_not_equals_text(void) {
         (ASTNode*)literal_node_create(value_create_text("Alice"))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2676,7 +2676,7 @@ void test_where_greater_than_text(void) {
         (ASTNode*)literal_node_create(value_create_text("Bob"))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2703,7 +2703,7 @@ void test_where_less_than_text(void) {
         (ASTNode*)literal_node_create(value_create_text("Bob"))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2730,7 +2730,7 @@ void test_where_greater_equal_text(void) {
         (ASTNode*)literal_node_create(value_create_text("Bob"))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2756,7 +2756,7 @@ void test_where_less_equal_text(void) {
         (ASTNode*)literal_node_create(value_create_text("Bob"))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2792,7 +2792,7 @@ void test_where_and_condition(void) {
 
     ASTNode* where = (ASTNode*)logical_op_node_create(left_cond, TOKEN_AND, right_cond);
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2827,7 +2827,7 @@ void test_where_or_condition(void) {
 
     ASTNode* where = (ASTNode*)logical_op_node_create(left_cond, TOKEN_OR, right_cond);
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2861,7 +2861,7 @@ void test_where_korean_그리고(void) {
 
     ASTNode* where = (ASTNode*)logical_op_node_create(left_cond, TOKEN_그리고, right_cond);
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2896,7 +2896,7 @@ void test_where_korean_또는(void) {
 
     ASTNode* where = (ASTNode*)logical_op_node_create(left_cond, TOKEN_또는, right_cond);
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2940,7 +2940,7 @@ void test_where_and_or_precedence(void) {
 
     ASTNode* where = (ASTNode*)logical_op_node_create(age_or, TOKEN_AND, name_cond);
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -2990,7 +2990,7 @@ void test_where_complex_nested(void) {
 
     ASTNode* where = (ASTNode*)logical_op_node_create(left_and, TOKEN_OR, right_and);
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -3032,7 +3032,7 @@ void test_where_multiple_ands(void) {
 
     ASTNode* where = (ASTNode*)logical_op_node_create(and1, TOKEN_AND, cond3);
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -3060,7 +3060,7 @@ void test_where_column_not_found(void) {
         (ASTNode*)literal_node_create(value_create_integer(10))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -3086,7 +3086,7 @@ void test_where_type_mismatch(void) {
         (ASTNode*)literal_node_create(value_create_text("text"))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -3106,7 +3106,7 @@ void test_where_null_where_clause(void) {
     create_users_table_with_data();
 
     // SELECT * FROM users (no WHERE clause)
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -3133,7 +3133,7 @@ void test_select_with_where_filter(void) {
         (ASTNode*)literal_node_create(value_create_integer(20))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.column_count = 1;
     select_node.columns = malloc(1 * sizeof(char*));
@@ -3188,7 +3188,7 @@ void test_update_with_complex_where(void) {
     execute_result_free(result);
 
     // Verify with SELECT
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -3238,7 +3238,7 @@ void test_delete_with_complex_where(void) {
     execute_result_free(result);
 
     // Verify with SELECT
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -3266,7 +3266,7 @@ void test_select_where_valid_but_no_match(void) {
         (ASTNode*)literal_node_create(value_create_integer(999))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -3326,7 +3326,7 @@ void test_select_where_text_with_quotes(void) {
         (ASTNode*)literal_node_create(value_create_text("O'Brien"))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;
@@ -3353,7 +3353,7 @@ void test_select_where_all_rows_match(void) {
         (ASTNode*)literal_node_create(value_create_integer(0))
     );
 
-    SelectNode select_node;
+    SelectNode select_node = {0};
     select_node.type = AST_SELECT;
     select_node.columns = NULL;
     select_node.column_count = 0;

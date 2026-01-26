@@ -3,6 +3,7 @@
 #include "../include/btree.h"
 #include "../include/buffer_pool.h"
 #include "../include/where_evaluator.h"
+#include "../include/join_executor.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -381,9 +382,17 @@ ExecuteResult* execute_insert(Executor* executor, InsertNode* node) {
     return execute_result_create(STATUS_SUCCESS, success_msg, NULL, 1);
 }
 
+/* Forward declaration for JOIN execution */
+static ExecuteResult* execute_select_with_join(Executor* executor, SelectNode* node);
+
 ExecuteResult* execute_select(Executor* executor, SelectNode* node) {
     if (!executor || !node) {
         return execute_result_create(STATUS_ERROR, "Invalid parameters", NULL, 0);
+    }
+
+    // Check for JOIN clause
+    if (node->join_clause) {
+        return execute_select_with_join(executor, node);
     }
 
     // Find table in catalog
@@ -498,6 +507,58 @@ ExecuteResult* execute_select(Executor* executor, SelectNode* node) {
              "%zu row(s) selected from table '%s'", rs->row_count, node->table_name);
 
     return execute_result_create(STATUS_SUCCESS, success_msg, rs, rs->row_count);
+}
+
+/**
+ * Execute SELECT with JOIN clause
+ *
+ * P4.5: Supports single INNER JOIN with ON condition (stub evaluation)
+ * P4.8: Will support multiple JOINs and complex conditions
+ */
+static ExecuteResult* execute_select_with_join(Executor* executor, SelectNode* node) {
+    if (!executor || !node || !node->join_clause) {
+        return execute_result_create(STATUS_ERROR, "Invalid JOIN parameters", NULL, 0);
+    }
+
+    // Find left table
+    TableEntry* left_table = catalog_find_table(executor->catalog, node->table_name);
+    if (!left_table) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg), "Left table '%s' does not exist", node->table_name);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    // Find right table (first JOIN only for P4.5)
+    TableEntry* right_table = catalog_find_table(executor->catalog, node->join_clause->table_name);
+    if (!right_table) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg), "Right table '%s' does not exist",
+                node->join_clause->table_name);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    // Create JOIN context
+    JoinContext ctx = {
+        .left_table = left_table,
+        .right_table = right_table,
+        .on_condition = node->join_clause->on_condition,
+        .catalog = executor->catalog,
+        .pager = executor->pager
+    };
+
+    // Execute nested loop join
+    ResultSet* result = execute_nested_loop_join(&ctx);
+
+    if (!result) {
+        return execute_result_create(STATUS_ERROR, "JOIN execution failed", NULL, 0);
+    }
+
+    // Success message
+    char success_msg[256];
+    snprintf(success_msg, sizeof(success_msg),
+             "%zu row(s) selected from JOIN", result->row_count);
+
+    return execute_result_create(STATUS_SUCCESS, success_msg, result, result->row_count);
 }
 
 ExecuteResult* execute_update(Executor* executor, UpdateNode* node) {

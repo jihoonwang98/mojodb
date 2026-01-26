@@ -1,0 +1,102 @@
+#ifndef JOIN_EXECUTOR_H
+#define JOIN_EXECUTOR_H
+
+#include "catalog.h"
+#include "pager.h"
+#include "executor.h"
+#include "ast.h"
+#include "row.h"
+#include "schema.h"
+
+/**
+ * JOIN 실행을 위한 컨텍스트 구조체
+ *
+ * Nested loop join 알고리즘 실행에 필요한 모든 정보를 담는다.
+ */
+typedef struct {
+    TableEntry* left_table;      // 왼쪽 테이블 (outer loop)
+    TableEntry* right_table;     // 오른쪽 테이블 (inner loop)
+    ASTNode* on_condition;       // ON 절 조건 (NULL이면 cartesian product)
+    Catalog* catalog;            // 카탈로그 (테이블 조회용)
+    Pager* pager;                // 페이저 (BTree 접근용)
+} JoinContext;
+
+/**
+ * Nested loop join 알고리즘으로 JOIN 실행
+ *
+ * O(n×m) 복잡도로 두 테이블을 조인한다:
+ * - 왼쪽 테이블의 각 row에 대해 (outer loop)
+ * - 오른쪽 테이블의 모든 row를 순회 (inner loop)
+ * - ON 조건을 만족하는 row pair를 결과에 추가
+ *
+ * @param context JOIN 실행 컨텍스트
+ * @return 조인된 ResultSet (호출자가 free 해야 함), 실패 시 NULL
+ */
+ResultSet* execute_nested_loop_join(JoinContext* context);
+
+/**
+ * JOIN ON 조건 평가 (P4.5: STUB 구현)
+ *
+ * P4.5: 항상 true 반환 (cartesian product 테스트용)
+ * P4.6: 실제 조건 평가 구현 예정
+ *
+ * @param on_condition ON 절 AST 노드 (NULL이면 true 반환)
+ * @param left_row 왼쪽 테이블 row
+ * @param left_schema 왼쪽 테이블 스키마
+ * @param right_row 오른쪽 테이블 row
+ * @param right_schema 오른쪽 테이블 스키마
+ * @return 조건 만족 여부 (P4.5에서는 항상 true)
+ */
+bool evaluate_join_on_condition(
+    ASTNode* on_condition,
+    const Row* left_row,
+    const TableSchema* left_schema,
+    const Row* right_row,
+    const TableSchema* right_schema
+);
+
+/**
+ * 두 row를 결합한 새 row 생성 (P4.5: 단순 연결)
+ *
+ * P4.5: left + right 값을 단순 연결
+ * P4.7: projection, 중복 컬럼 처리 추가 예정
+ *
+ * @param left_row 왼쪽 row
+ * @param left_schema 왼쪽 스키마
+ * @param right_row 오른쪽 row
+ * @param right_schema 오른쪽 스키마
+ * @return 새로 생성된 joined row (호출자가 free 해야 함)
+ */
+Row* create_joined_row(
+    const Row* left_row,
+    const TableSchema* left_schema,
+    const Row* right_row,
+    const TableSchema* right_schema
+);
+
+/**
+ * JOIN된 결과의 컬럼명 생성 (P4.5: table.column 형식)
+ *
+ * P4.5: 모든 컬럼에 테이블명 prefix 추가
+ * P4.7: 중복 처리 로직 추가 예정
+ *
+ * @param left_schema 왼쪽 테이블 스키마
+ * @param right_schema 오른쪽 테이블 스키마
+ * @param out_count 총 컬럼 개수 출력
+ * @return 컬럼명 배열 (각 원소는 malloc되어 있음, 호출자가 free 해야 함)
+ */
+char** create_joined_column_names(
+    const TableSchema* left_schema,
+    const TableSchema* right_schema,
+    size_t* out_count
+);
+
+/**
+ * 생성된 컬럼명 배열 메모리 해제
+ *
+ * @param names 컬럼명 배열
+ * @param count 컬럼 개수
+ */
+void free_column_names(char** names, size_t count);
+
+#endif // JOIN_EXECUTOR_H
