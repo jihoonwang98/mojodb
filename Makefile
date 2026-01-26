@@ -76,13 +76,31 @@ run: $(MOJODB_BIN)
 	@echo "Starting MojoDB..."
 	@$(MOJODB_BIN)
 
-# Run all tests
+# Run all tests with summary statistics
 test: $(TEST_BINS)
+	@echo "=========================================="
+	@echo "🧪 Running all tests..."
+	@echo "=========================================="
 	@for test in $(TEST_BINS); do \
 		echo "Running $$test..."; \
 		$$test || exit 1; \
-	done
-	@echo "All tests passed."
+	done 2>&1 | tee /tmp/mojodb_test.log
+	@echo ""
+	@echo "=========================================="
+	@echo "📊 테스트 결과 집계"
+	@echo "=========================================="
+	@grep -E "^[0-9]+ Tests" /tmp/mojodb_test.log | awk '\
+		{tests+=$$1; failures+=$$3; ignored+=$$5} \
+		END { \
+			printf "  전체 테스트:  %d 개\n", tests; \
+			printf "  실패:         %d 개\n", failures; \
+			printf "  무시:         %d 개\n", ignored; \
+			printf "  통과:         %d 개\n", tests-failures-ignored; \
+			print "=========================================="; \
+			if (failures==0) print "  ✅ 모든 테스트 통과!"; \
+			else print "  ❌ " failures " 개 테스트 실패"; \
+			print "==========================================" \
+		}'
 
 # Run all tests with valgrind
 valgrind: $(TEST_BINS)
