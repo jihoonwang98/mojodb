@@ -1075,10 +1075,10 @@ void test_update_where_text_comparison(void) {
 void test_update_where_nested_complex(void) {
     create_users_table_with_data();
 
-    // UPDATE users SET age = 50 WHERE (age < 20 AND name = 'Charlie') OR (age > 25 AND name = 'Bob')
+    // UPDATE users SET age = 50 WHERE (age <= 20 AND name = 'Charlie') OR (age > 25 AND name = 'Bob')
     ASTNode* left_age = (ASTNode*)condition_node_create(
         (ASTNode*)identifier_node_create("age"),
-        TOKEN_LT,
+        TOKEN_LE,
         (ASTNode*)literal_node_create(value_create_integer(20))
     );
 
