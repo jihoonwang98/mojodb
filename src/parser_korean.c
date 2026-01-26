@@ -559,7 +559,7 @@ static ASTNode* parse_korean_operand(Parser* parser) {
 
     // Case 1: Column identifier (possibly qualified: table.column)
     if (type == TOKEN_IDENTIFIER) {
-        const char* first_name = parser_current_value(parser);
+        char* first_name = strdup(parser_current_value(parser));
         parser_advance(parser);
 
         // Check for DOT (table.column pattern)
@@ -569,20 +569,26 @@ static ASTNode* parse_korean_operand(Parser* parser) {
             // Expect column name
             if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
                 parser_error(parser, "Expected column name after '.'");
+                free(first_name);
                 return NULL;
             }
 
-            const char* column_name = parser_current_value(parser);
+            char* column_name = strdup(parser_current_value(parser));
             parser_advance(parser);
 
             // Create qualified identifier: table.column
-            return (ASTNode*)qualified_identifier_node_create(
+            ASTNode* node = (ASTNode*)qualified_identifier_node_create(
                 first_name,    // table name
                 column_name    // column name
             );
+            free(first_name);
+            free(column_name);
+            return node;
         } else {
             // Simple identifier (unqualified column)
-            return (ASTNode*)identifier_node_create(first_name);
+            ASTNode* node = (ASTNode*)identifier_node_create(first_name);
+            free(first_name);
+            return node;
         }
     }
 
