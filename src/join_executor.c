@@ -5,11 +5,355 @@
 #include <string.h>
 #include <stdio.h>
 
+/* ============================================================
+ * Forward Declarations (P4.6)
+ * ============================================================ */
+static bool evaluate_join_condition(ConditionNode* cond,
+    const Row* left_row, const TableSchema* left_schema,
+    const Row* right_row, const TableSchema* right_schema);
+static bool evaluate_join_logical_op(LogicalOpNode* logical,
+    const Row* left_row, const TableSchema* left_schema,
+    const Row* right_row, const TableSchema* right_schema);
+static Value* evaluate_join_operand(ASTNode* operand,
+    const Row* left_row, const TableSchema* left_schema,
+    const Row* right_row, const TableSchema* right_schema);
+static Value* evaluate_qualified_identifier(QualifiedIdentifierNode* qual,
+    const Row* left_row, const TableSchema* left_schema,
+    const Row* right_row, const TableSchema* right_schema);
+static Value* evaluate_unqualified_identifier(IdentifierNode* id,
+    const Row* left_row, const TableSchema* left_schema,
+    const Row* right_row, const TableSchema* right_schema);
+static bool compare_values(Value* left, TokenType operator, Value* right);
+
+/* ============================================================
+ * Value Comparison (P4.6 - copied from where_evaluator.c)
+ * ============================================================ */
+
 /**
- * P4.5 STUB: JOIN ON 조건 평가
+ * Compare two values using operator (handles INTEGER and TEXT).
  *
- * 현재는 항상 true를 반환하여 cartesian product를 생성한다.
- * P4.6에서 실제 조건 평가 로직이 구현될 예정.
+ * Supports all 6 comparison operators: =, !=, <, >, <=, >=
+ * For INTEGER: Direct numeric comparison
+ * For TEXT: Lexicographic comparison using strcmp()
+ *
+ * @param left      Left operand value
+ * @param operator  Comparison operator
+ * @param right     Right operand value
+ * @return          true if comparison is true, false otherwise
+ */
+static bool compare_values(Value* left, TokenType operator, Value* right) {
+    if (!left || !right) {
+        return false;
+    }
+
+    // Type mismatch = no match
+    if (left->type != right->type) {
+        return false;
+    }
+
+    // INTEGER comparisons
+    if (left->type == TYPE_INTEGER) {
+        i64 lval = left->data.integer_value;
+        i64 rval = right->data.integer_value;
+
+        switch (operator) {
+            case TOKEN_EQUALS:  return lval == rval;
+            case TOKEN_NE:      return lval != rval;
+            case TOKEN_LT:      return lval < rval;
+            case TOKEN_GT:      return lval > rval;
+            case TOKEN_LE:      return lval <= rval;
+            case TOKEN_GE:      return lval >= rval;
+            default:            return false;
+        }
+    }
+
+    // TEXT comparisons
+    if (left->type == TYPE_TEXT) {
+        if (!left->data.text_value || !right->data.text_value) {
+            return false;
+        }
+
+        int cmp = strcmp(left->data.text_value, right->data.text_value);
+
+        switch (operator) {
+            case TOKEN_EQUALS:  return cmp == 0;
+            case TOKEN_NE:      return cmp != 0;
+            case TOKEN_LT:      return cmp < 0;
+            case TOKEN_GT:      return cmp > 0;
+            case TOKEN_LE:      return cmp <= 0;
+            case TOKEN_GE:      return cmp >= 0;
+            default:            return false;
+        }
+    }
+
+    return false;
+}
+
+/* ============================================================
+ * Identifier Resolution (P4.6)
+ * ============================================================ */
+
+/**
+ * Resolve qualified identifier (table.column) in JOIN context.
+ *
+ * Checks table_name against left_schema and right_schema,
+ * then finds the column in the matching table's row.
+ *
+ * @return Borrowed pointer to Value in row, or NULL if not found
+ */
+static Value* evaluate_qualified_identifier(
+    QualifiedIdentifierNode* qual,
+    const Row* left_row,
+    const TableSchema* left_schema,
+    const Row* right_row,
+    const TableSchema* right_schema
+) {
+    if (!qual || !qual->column_name) {
+        return NULL;
+    }
+
+    // Check left table
+    if (qual->table_name && left_schema->table_name &&
+        strcmp(qual->table_name, left_schema->table_name) == 0) {
+
+        int col_index = schema_find_column_index(left_schema, qual->column_name);
+        if (col_index < 0) {
+            return NULL;  // Column not found in left table
+        }
+        return &left_row->values[col_index];
+    }
+
+    // Check right table
+    if (qual->table_name && right_schema->table_name &&
+        strcmp(qual->table_name, right_schema->table_name) == 0) {
+
+        int col_index = schema_find_column_index(right_schema, qual->column_name);
+        if (col_index < 0) {
+            return NULL;  // Column not found in right table
+        }
+        return &right_row->values[col_index];
+    }
+
+    // Table not found
+    return NULL;
+}
+
+/**
+ * Resolve unqualified identifier in JOIN context.
+ *
+ * Left-precedence: try left table first, then right.
+ *
+ * @return Borrowed pointer to Value in row, or NULL if not found
+ */
+static Value* evaluate_unqualified_identifier(
+    IdentifierNode* id,
+    const Row* left_row,
+    const TableSchema* left_schema,
+    const Row* right_row,
+    const TableSchema* right_schema
+) {
+    if (!id || !id->name) {
+        return NULL;
+    }
+
+    // Try left table first
+    int col_index = schema_find_column_index(left_schema, id->name);
+    if (col_index >= 0) {
+        return &left_row->values[col_index];
+    }
+
+    // Try right table
+    col_index = schema_find_column_index(right_schema, id->name);
+    if (col_index >= 0) {
+        return &right_row->values[col_index];
+    }
+
+    // Column not found in either table
+    return NULL;
+}
+
+/* ============================================================
+ * Operand Evaluation (P4.6)
+ * ============================================================ */
+
+/**
+ * Extract Value* from operand in JOIN context (borrowed reference).
+ *
+ * Dispatches based on operand type:
+ * - AST_QUALIFIED_IDENTIFIER: resolve table.column
+ * - AST_IDENTIFIER: resolve column (left-precedence)
+ * - AST_LITERAL: return literal value
+ *
+ * @return Borrowed pointer to Value, or NULL on error
+ */
+static Value* evaluate_join_operand(
+    ASTNode* operand,
+    const Row* left_row,
+    const TableSchema* left_schema,
+    const Row* right_row,
+    const TableSchema* right_schema
+) {
+    if (!operand) {
+        return NULL;
+    }
+
+    switch (operand->type) {
+        case AST_QUALIFIED_IDENTIFIER:
+            return evaluate_qualified_identifier(
+                (QualifiedIdentifierNode*)operand,
+                left_row, left_schema,
+                right_row, right_schema
+            );
+
+        case AST_IDENTIFIER:
+            return evaluate_unqualified_identifier(
+                (IdentifierNode*)operand,
+                left_row, left_schema,
+                right_row, right_schema
+            );
+
+        case AST_LITERAL:
+            return ((LiteralNode*)operand)->value;
+
+        default:
+            return NULL;
+    }
+}
+
+/* ============================================================
+ * Condition Evaluation (P4.6)
+ * ============================================================ */
+
+/**
+ * Evaluate AST_CONDITION node in JOIN context.
+ *
+ * Evaluates both operands and compares them using the operator.
+ *
+ * @return true if condition matches, false otherwise
+ */
+static bool evaluate_join_condition(
+    ConditionNode* cond,
+    const Row* left_row,
+    const TableSchema* left_schema,
+    const Row* right_row,
+    const TableSchema* right_schema
+) {
+    if (!cond) {
+        return false;
+    }
+
+    // Evaluate left operand
+    Value* left_value = evaluate_join_operand(
+        cond->left_operand,
+        left_row, left_schema,
+        right_row, right_schema
+    );
+    if (!left_value) {
+        return false;
+    }
+
+    // Evaluate right operand
+    Value* right_value = evaluate_join_operand(
+        cond->right_operand,
+        left_row, left_schema,
+        right_row, right_schema
+    );
+    if (!right_value) {
+        return false;
+    }
+
+    // Compare values
+    return compare_values(left_value, cond->operator, right_value);
+}
+
+/* ============================================================
+ * Logical Operator Evaluation (P4.6)
+ * ============================================================ */
+
+/**
+ * Evaluate AST_LOGICAL_OP node in JOIN context (AND, OR).
+ *
+ * Implements short-circuit evaluation:
+ * - AND: returns false immediately if left is false
+ * - OR: returns true immediately if left is true
+ *
+ * @return true if logical expression matches, false otherwise
+ */
+static bool evaluate_join_logical_op(
+    LogicalOpNode* logical,
+    const Row* left_row,
+    const TableSchema* left_schema,
+    const Row* right_row,
+    const TableSchema* right_schema
+) {
+    if (!logical) {
+        return false;
+    }
+
+    TokenType op = logical->operator;
+
+    // Handle AND (English and Korean)
+    if (op == TOKEN_AND || op == TOKEN_그리고) {
+        // Short-circuit: if left is false, return false
+        bool left_result = evaluate_join_on_condition(
+            logical->left_condition,
+            left_row, left_schema,
+            right_row, right_schema
+        );
+        if (!left_result) {
+            return false;
+        }
+
+        // Left is true, check right
+        return evaluate_join_on_condition(
+            logical->right_condition,
+            left_row, left_schema,
+            right_row, right_schema
+        );
+    }
+
+    // Handle OR (English and Korean)
+    if (op == TOKEN_OR || op == TOKEN_또는) {
+        // Short-circuit: if left is true, return true
+        bool left_result = evaluate_join_on_condition(
+            logical->left_condition,
+            left_row, left_schema,
+            right_row, right_schema
+        );
+        if (left_result) {
+            return true;
+        }
+
+        // Left is false, check right
+        return evaluate_join_on_condition(
+            logical->right_condition,
+            left_row, left_schema,
+            right_row, right_schema
+        );
+    }
+
+    return false;
+}
+
+/* ============================================================
+ * Public API (P4.6)
+ * ============================================================ */
+
+/**
+ * P4.6: JOIN ON 조건 평가
+ *
+ * AST 노드를 재귀적으로 평가하여 두 row가 JOIN 조건을 만족하는지 확인한다.
+ *
+ * Dispatches to appropriate evaluator based on AST node type:
+ * - AST_CONDITION: Binary comparison (left OP right)
+ * - AST_LOGICAL_OP: Logical operation (AND, OR)
+ *
+ * @param on_condition  ON clause AST (NULL = cartesian product)
+ * @param left_row      Left table row
+ * @param left_schema   Left table schema
+ * @param right_row     Right table row
+ * @param right_schema  Right table schema
+ * @return              true if rows satisfy condition, false otherwise
  */
 bool evaluate_join_on_condition(
     ASTNode* on_condition,
@@ -23,14 +367,30 @@ bool evaluate_join_on_condition(
         return true;
     }
 
-    // P4.5: Stub - 항상 true 반환
-    // P4.6: 실제 AST 평가 로직 구현 예정
-    (void)left_row;
-    (void)left_schema;
-    (void)right_row;
-    (void)right_schema;
+    // NULL check for rows/schemas
+    if (!left_row || !left_schema || !right_row || !right_schema) {
+        return false;
+    }
 
-    return true;
+    // Dispatch based on node type
+    switch (on_condition->type) {
+        case AST_CONDITION:
+            return evaluate_join_condition(
+                (ConditionNode*)on_condition,
+                left_row, left_schema,
+                right_row, right_schema
+            );
+
+        case AST_LOGICAL_OP:
+            return evaluate_join_logical_op(
+                (LogicalOpNode*)on_condition,
+                left_row, left_schema,
+                right_row, right_schema
+            );
+
+        default:
+            return false;  // Unknown node type
+    }
 }
 
 /**
