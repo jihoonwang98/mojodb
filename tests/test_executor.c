@@ -3626,6 +3626,255 @@ void test_join_projection_with_where(void) {
 }
 
 /* ============================================================
+ * P4.9: Additional JOIN Integration Tests
+ * ============================================================ */
+
+/**
+ * P4.9 Test 4: JOIN with all matches (Cartesian product)
+ *
+ * ON condition that's always true (1 = 1)
+ * Expected: Full Cartesian product
+ */
+void test_join_all_matches(void) {
+    // Setup test data
+    create_users_table_for_join();   // 2 users
+    create_orders_table_for_join();  // 3 orders
+
+    // Parse SQL with always-true condition
+    const char* sql = "SELECT * FROM users JOIN orders ON 1 = 1";
+    Parser* parser;
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+
+    // Execute
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: Cartesian product (2 users × 3 orders = 6 rows)
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(6, result->result_set->row_count);  // Full Cartesian product
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/**
+ * P4.9 Test 5: JOIN with varying selectivity
+ *
+ * Test different selectivity levels:
+ * - High selectivity (few matches)
+ * - Medium selectivity (some matches)
+ * - Low selectivity (many matches)
+ */
+void test_join_varying_selectivity(void) {
+    // Setup: Create tables with more data for selectivity testing
+    // users: (1, "Alice", 25), (2, "Bob", 18), (3, "Charlie", 30), (4, "David", 22)
+    // orders: (1, 1, 100), (2, 1, 200), (3, 2, 150), (4, 3, 300), (5, 4, 250)
+
+    // Create users table with 4 users
+    const char* create_users_sql = "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, age INTEGER)";
+    Parser* parser1;
+    parser_init(create_users_sql, &parser1);
+    ASTNode* create_ast1 = parser_parse(parser1);
+    ExecuteResult* create_result1 = executor_execute(executor, create_ast1);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, create_result1->status);
+    execute_result_free(create_result1);
+    ast_free(create_ast1);
+    parser_free(parser1);
+
+    // Insert 4 users
+    TableEntry* users_entry = catalog_find_table(catalog, "users");
+    BTree users_btree = {pager, users_entry->root_page};
+
+    for (int i = 1; i <= 4; i++) {
+        Row* row = row_create(3);
+        row_set_value(row, 0, value_create_integer(i));
+
+        char names[][10] = {"Alice", "Bob", "Charlie", "David"};
+        int ages[] = {25, 18, 30, 22};
+        row_set_value(row, 1, value_create_text(names[i-1]));
+        row_set_value(row, 2, value_create_integer(ages[i-1]));
+
+        u8* buffer = malloc(users_entry->schema->row_size);
+        row_serialize(row, users_entry->schema, buffer);
+        btree_insert(&users_btree, i, buffer, users_entry->schema->row_size);
+        free(buffer);
+        row_free(row);
+    }
+
+    // Create orders table with 5 orders
+    create_orders_table_for_join();
+    TableEntry* orders_entry = catalog_find_table(catalog, "orders");
+    BTree orders_btree = {pager, orders_entry->root_page};
+
+    // Add 2 more orders
+    Row* row4 = row_create(3);
+    row_set_value(row4, 0, value_create_integer(4));
+    row_set_value(row4, 1, value_create_integer(3));
+    row_set_value(row4, 2, value_create_integer(300));
+    u8* buffer4 = malloc(orders_entry->schema->row_size);
+    row_serialize(row4, orders_entry->schema, buffer4);
+    btree_insert(&orders_btree, 4, buffer4, orders_entry->schema->row_size);
+    free(buffer4);
+    row_free(row4);
+
+    Row* row5 = row_create(3);
+    row_set_value(row5, 0, value_create_integer(5));
+    row_set_value(row5, 1, value_create_integer(4));
+    row_set_value(row5, 2, value_create_integer(250));
+    u8* buffer5 = malloc(orders_entry->schema->row_size);
+    row_serialize(row5, orders_entry->schema, buffer5);
+    btree_insert(&orders_btree, 5, buffer5, orders_entry->schema->row_size);
+    free(buffer5);
+    row_free(row5);
+
+    // Test 1: High selectivity (specific match: user_id = 1)
+    Parser* parser2;
+    const char* sql1 = "SELECT * FROM users JOIN orders ON users.id = orders.user_id AND orders.user_id = 1";
+    parser_init(sql1, &parser2);
+    ASTNode* ast1 = parser_parse(parser2);
+    ExecuteResult* result1 = executor_execute(executor, ast1);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result1->status);
+    TEST_ASSERT_EQUAL(2, result1->result_set->row_count);  // Alice has 2 orders
+    execute_result_free(result1);
+    ast_free(ast1);
+    parser_free(parser2);
+
+    // Test 2: Medium selectivity (age > 20: 3 out of 4 users)
+    Parser* parser3;
+    const char* sql2 = "SELECT * FROM users JOIN orders ON users.id = orders.user_id WHERE users.age > 20";
+    parser_init(sql2, &parser3);
+    ASTNode* ast2 = parser_parse(parser3);
+    ExecuteResult* result2 = executor_execute(executor, ast2);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result2->status);
+    TEST_ASSERT_EQUAL(4, result2->result_set->row_count);  // Alice(2) + Charlie(1) + David(1) = 4
+    execute_result_free(result2);
+    ast_free(ast2);
+    parser_free(parser3);
+
+    // Test 3: Low selectivity (all matches: age > 0)
+    Parser* parser4;
+    const char* sql3 = "SELECT * FROM users JOIN orders ON users.id = orders.user_id WHERE users.age > 0";
+    parser_init(sql3, &parser4);
+    ASTNode* ast3 = parser_parse(parser4);
+    ExecuteResult* result3 = executor_execute(executor, ast3);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result3->status);
+    TEST_ASSERT_EQUAL(5, result3->result_set->row_count);  // All 5 orders match
+    execute_result_free(result3);
+    ast_free(ast3);
+    parser_free(parser4);
+}
+
+/**
+ * P4.9 Test 6: JOIN with medium-sized tables (100x100)
+ *
+ * Performance and correctness test with larger tables
+ */
+void test_join_medium_tables(void) {
+    // Create users table with 100 rows
+    const char* create_users_sql = "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, age INTEGER)";
+    Parser* parser1;
+    parser_init(create_users_sql, &parser1);
+    ASTNode* create_ast1 = parser_parse(parser1);
+    ExecuteResult* create_result1 = executor_execute(executor, create_ast1);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, create_result1->status);
+    execute_result_free(create_result1);
+    ast_free(create_ast1);
+    parser_free(parser1);
+
+    // Insert 100 users
+    TableEntry* users_entry = catalog_find_table(catalog, "users");
+    BTree users_btree = {pager, users_entry->root_page};
+
+    for (int i = 1; i <= 100; i++) {
+        Row* row = row_create(3);
+        row_set_value(row, 0, value_create_integer(i));
+
+        char name[32];
+        snprintf(name, sizeof(name), "User%d", i);
+        row_set_value(row, 1, value_create_text(name));
+        row_set_value(row, 2, value_create_integer(20 + (i % 50)));  // Age 20-69
+
+        u8* buffer = malloc(users_entry->schema->row_size);
+        row_serialize(row, users_entry->schema, buffer);
+        btree_insert(&users_btree, i, buffer, users_entry->schema->row_size);
+        free(buffer);
+        row_free(row);
+    }
+
+    // Create orders table with 100 rows
+    const char* create_orders_sql = "CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, amount INTEGER)";
+    Parser* parser2;
+    parser_init(create_orders_sql, &parser2);
+    ASTNode* create_ast2 = parser_parse(parser2);
+    ExecuteResult* create_result2 = executor_execute(executor, create_ast2);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, create_result2->status);
+    execute_result_free(create_result2);
+    ast_free(create_ast2);
+    parser_free(parser2);
+
+    // Insert 100 orders (one per user)
+    TableEntry* orders_entry = catalog_find_table(catalog, "orders");
+    BTree orders_btree = {pager, orders_entry->root_page};
+
+    for (int i = 1; i <= 100; i++) {
+        Row* row = row_create(3);
+        row_set_value(row, 0, value_create_integer(i));
+        row_set_value(row, 1, value_create_integer(i));  // Each user has exactly one order
+        row_set_value(row, 2, value_create_integer(100 + i));
+
+        u8* buffer = malloc(orders_entry->schema->row_size);
+        row_serialize(row, orders_entry->schema, buffer);
+        btree_insert(&orders_btree, i, buffer, orders_entry->schema->row_size);
+        free(buffer);
+        row_free(row);
+    }
+
+    // Execute JOIN on 100x100 tables
+    Parser* parser3;
+    const char* sql = "SELECT users.id, users.name, orders.amount FROM users JOIN orders ON users.id = orders.user_id";
+    parser_init(sql, &parser3);
+    ASTNode* ast = parser_parse(parser3);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: Each user has 1 order (100 matches total)
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(100, result->result_set->row_count);
+
+    // Verify result set structure
+    TEST_ASSERT_EQUAL(3, result->result_set->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.id", result->result_set->column_names[0]);
+    TEST_ASSERT_EQUAL_STRING("users.name", result->result_set->column_names[1]);
+    TEST_ASSERT_EQUAL_STRING("orders.amount", result->result_set->column_names[2]);
+
+    // Spot check first row
+    TEST_ASSERT_EQUAL(1, result->result_set->rows[0][0]->data.integer_value);
+    TEST_ASSERT_EQUAL_STRING("User1", result->result_set->rows[0][1]->data.text_value);
+    TEST_ASSERT_EQUAL(101, result->result_set->rows[0][2]->data.integer_value);
+
+    // Spot check last row
+    TEST_ASSERT_EQUAL(100, result->result_set->rows[99][0]->data.integer_value);
+    TEST_ASSERT_EQUAL_STRING("User100", result->result_set->rows[99][1]->data.text_value);
+    TEST_ASSERT_EQUAL(200, result->result_set->rows[99][2]->data.integer_value);
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser3);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -3760,6 +4009,11 @@ int main(void) {
     RUN_TEST(test_join_with_where_english);
     RUN_TEST(test_join_with_where_korean);
     RUN_TEST(test_join_projection_with_where);
+
+    /* P4.9: Additional JOIN Integration Tests */
+    RUN_TEST(test_join_all_matches);
+    RUN_TEST(test_join_varying_selectivity);
+    RUN_TEST(test_join_medium_tables);
 
     return UNITY_END();
 }
