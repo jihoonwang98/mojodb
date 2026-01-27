@@ -2,6 +2,9 @@
 #include "../include/executor.h"
 #include "../include/catalog.h"
 #include "../include/pager.h"
+#include "../include/parser.h"
+#include "../include/btree.h"
+#include "../include/row.h"
 #include "unity/unity.h"
 #include <stdlib.h>
 #include <string.h>
@@ -3370,6 +3373,259 @@ void test_select_where_all_rows_match(void) {
 }
 
 /* ============================================================
+ * P4.8: JOIN + WHERE Integration Tests
+ * ============================================================ */
+
+/**
+ * Helper: Create users table with age column for JOIN tests
+ * Data: (1, "Alice", 25), (2, "Bob", 18)
+ */
+static void create_users_table_for_join(void) {
+    // Parse CREATE TABLE statement
+    const char* create_sql = "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, age INTEGER)";
+    Parser* parser;
+    Status status = parser_init(create_sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* create_ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(create_ast);
+
+    ExecuteResult* create_result = executor_execute(executor, create_ast);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, create_result->status);
+
+    execute_result_free(create_result);
+    ast_free(create_ast);
+    parser_free(parser);
+
+    // Insert test data
+    TableEntry* entry = catalog_find_table(catalog, "users");
+    TEST_ASSERT_NOT_NULL(entry);
+
+    BTree btree = {pager, entry->root_page};
+
+    // User 1: Alice, age 25
+    Row* row1 = row_create(3);
+    row_set_value(row1, 0, value_create_integer(1));
+    row_set_value(row1, 1, value_create_text("Alice"));
+    row_set_value(row1, 2, value_create_integer(25));
+    u8* buffer1 = malloc(entry->schema->row_size);
+    row_serialize(row1, entry->schema, buffer1);
+    btree_insert(&btree, 1, buffer1, entry->schema->row_size);
+    free(buffer1);
+    row_free(row1);
+
+    // User 2: Bob, age 18
+    Row* row2 = row_create(3);
+    row_set_value(row2, 0, value_create_integer(2));
+    row_set_value(row2, 1, value_create_text("Bob"));
+    row_set_value(row2, 2, value_create_integer(18));
+    u8* buffer2 = malloc(entry->schema->row_size);
+    row_serialize(row2, entry->schema, buffer2);
+    btree_insert(&btree, 2, buffer2, entry->schema->row_size);
+    free(buffer2);
+    row_free(row2);
+}
+
+/**
+ * Helper: Create orders table with user_id for JOIN tests
+ * Data: (1, 1, 100), (2, 1, 200), (3, 2, 150)
+ */
+static void create_orders_table_for_join(void) {
+    // Parse CREATE TABLE statement
+    const char* create_sql = "CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, amount INTEGER)";
+    Parser* parser;
+    Status status = parser_init(create_sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* create_ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(create_ast);
+
+    ExecuteResult* create_result = executor_execute(executor, create_ast);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, create_result->status);
+
+    execute_result_free(create_result);
+    ast_free(create_ast);
+    parser_free(parser);
+
+    // Insert test data
+    TableEntry* entry = catalog_find_table(catalog, "orders");
+    TEST_ASSERT_NOT_NULL(entry);
+
+    BTree btree = {pager, entry->root_page};
+
+    // Order 1: user_id=1, amount=100
+    Row* row1 = row_create(3);
+    row_set_value(row1, 0, value_create_integer(1));
+    row_set_value(row1, 1, value_create_integer(1));
+    row_set_value(row1, 2, value_create_integer(100));
+    u8* buffer1 = malloc(entry->schema->row_size);
+    row_serialize(row1, entry->schema, buffer1);
+    btree_insert(&btree, 1, buffer1, entry->schema->row_size);
+    free(buffer1);
+    row_free(row1);
+
+    // Order 2: user_id=1, amount=200
+    Row* row2 = row_create(3);
+    row_set_value(row2, 0, value_create_integer(2));
+    row_set_value(row2, 1, value_create_integer(1));
+    row_set_value(row2, 2, value_create_integer(200));
+    u8* buffer2 = malloc(entry->schema->row_size);
+    row_serialize(row2, entry->schema, buffer2);
+    btree_insert(&btree, 2, buffer2, entry->schema->row_size);
+    free(buffer2);
+    row_free(row2);
+
+    // Order 3: user_id=2, amount=150
+    Row* row3 = row_create(3);
+    row_set_value(row3, 0, value_create_integer(3));
+    row_set_value(row3, 1, value_create_integer(2));
+    row_set_value(row3, 2, value_create_integer(150));
+    u8* buffer3 = malloc(entry->schema->row_size);
+    row_serialize(row3, entry->schema, buffer3);
+    btree_insert(&btree, 3, buffer3, entry->schema->row_size);
+    free(buffer3);
+    row_free(row3);
+}
+
+/**
+ * P4.8 Test 1: English syntax JOIN + WHERE
+ *
+ * SELECT * FROM users JOIN orders ON users.id = orders.user_id WHERE users.age > 20
+ */
+void test_join_with_where_english(void) {
+    // Setup test data
+    create_users_table_for_join();
+    create_orders_table_for_join();
+
+    // Parse SQL with JOIN + WHERE
+    const char* sql = "SELECT * FROM users JOIN orders ON users.id = orders.user_id WHERE users.age > 20";
+    Parser* parser;
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+    TEST_ASSERT_NOT_NULL(ast->select.join_clause);
+    TEST_ASSERT_NOT_NULL(ast->select.where);
+
+    // Execute
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: Only Alice's orders (age 25 > 20)
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Alice has 2 orders
+    TEST_ASSERT_EQUAL(6, result->result_set->column_count);  // 3 + 3 columns
+
+    // Verify first row: Alice with order 1
+    TEST_ASSERT_EQUAL(1, result->result_set->rows[0][0]->data.integer_value);  // users.id
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[0][1]->data.text_value);  // users.name
+    TEST_ASSERT_EQUAL(25, result->result_set->rows[0][2]->data.integer_value);  // users.age
+    TEST_ASSERT_EQUAL(100, result->result_set->rows[0][5]->data.integer_value);  // orders.amount
+
+    // Verify second row: Alice with order 2
+    TEST_ASSERT_EQUAL(1, result->result_set->rows[1][0]->data.integer_value);
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[1][1]->data.text_value);
+    TEST_ASSERT_EQUAL(200, result->result_set->rows[1][5]->data.integer_value);
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/**
+ * P4.8 Test 2: Korean syntax JOIN + WHERE
+ *
+ * users에서 users와 orders를 users.id = orders.user_id로 결합하여 users.age > 20인 모든 컬럼 조회
+ */
+void test_join_with_where_korean(void) {
+    // Setup test data
+    create_users_table_for_join();
+    create_orders_table_for_join();
+
+    // Parse Korean SQL with JOIN + WHERE
+    const char* sql = "users에서 users와 orders를 users.id = orders.user_id로 결합하여 users.age > 20인 모든 컬럼 조회";
+    Parser* parser;
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+    TEST_ASSERT_NOT_NULL(ast->select.join_clause);
+    TEST_ASSERT_NOT_NULL(ast->select.where);
+
+    // Execute
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: Same as English version - only Alice's orders
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Alice has 2 orders
+
+    // Verify data consistency
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[0][1]->data.text_value);
+    TEST_ASSERT_EQUAL(25, result->result_set->rows[0][2]->data.integer_value);
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/**
+ * P4.8 Test 3: Projection + WHERE combination
+ *
+ * SELECT users.name, orders.amount FROM users JOIN orders
+ * ON users.id = orders.user_id WHERE users.age > 20
+ */
+void test_join_projection_with_where(void) {
+    // Setup test data
+    create_users_table_for_join();
+    create_orders_table_for_join();
+
+    // Parse SQL with projection + WHERE
+    const char* sql = "SELECT users.name, orders.amount FROM users JOIN orders ON users.id = orders.user_id WHERE users.age > 20";
+    Parser* parser;
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+
+    // Execute
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: Only 2 columns, filtered by WHERE
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);  // Alice has 2 orders
+    TEST_ASSERT_EQUAL(2, result->result_set->column_count);  // Only name and amount
+
+    // Verify column names
+    TEST_ASSERT_EQUAL_STRING("users.name", result->result_set->column_names[0]);
+    TEST_ASSERT_EQUAL_STRING("orders.amount", result->result_set->column_names[1]);
+
+    // Verify data
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[0][0]->data.text_value);
+    TEST_ASSERT_EQUAL(100, result->result_set->rows[0][1]->data.integer_value);
+
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[1][0]->data.text_value);
+    TEST_ASSERT_EQUAL(200, result->result_set->rows[1][1]->data.integer_value);
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -3499,6 +3755,11 @@ int main(void) {
     RUN_TEST(test_select_where_valid_but_no_match);
     RUN_TEST(test_select_where_text_with_quotes);
     RUN_TEST(test_select_where_all_rows_match);
+
+    /* P4.8: JOIN + WHERE Integration Tests */
+    RUN_TEST(test_join_with_where_english);
+    RUN_TEST(test_join_with_where_korean);
+    RUN_TEST(test_join_projection_with_where);
 
     return UNITY_END();
 }

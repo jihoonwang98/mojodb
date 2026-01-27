@@ -1495,6 +1495,373 @@ void test_join_projection_nonexistent_column_error(void) {
     parser_free(parser);
 }
 
+/* ============================================================
+ * P4.8: Helper - Create users table with age column
+ * ============================================================ */
+
+/**
+ * Create users table with age column for WHERE filtering tests.
+ * Schema: (id INTEGER PRIMARY KEY, name TEXT, age INTEGER)
+ */
+static void create_test_users_with_age(void) {
+    Column columns[] = {
+        {.name = "id", .type = TYPE_INTEGER, .is_primary_key = true, .offset = 0},
+        {.name = "name", .type = TYPE_TEXT, .is_primary_key = false, .offset = 0},
+        {.name = "age", .type = TYPE_INTEGER, .is_primary_key = false, .offset = 0}
+    };
+    TableSchema* schema = schema_create("users", columns, 3);
+    TEST_ASSERT_NOT_NULL(schema);
+
+    Status status = catalog_create_table(catalog, schema);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    // Insert data: (1, "Alice", 25), (2, "Bob", 18)
+    TableEntry* entry = catalog_find_table(catalog, "users");
+    TEST_ASSERT_NOT_NULL(entry);
+
+    BTree btree = {pager, entry->root_page};
+
+    // User 1: Alice, age 25
+    Row* row1 = row_create(3);
+    row_set_value(row1, 0, value_create_integer(1));
+    row_set_value(row1, 1, value_create_text("Alice"));
+    row_set_value(row1, 2, value_create_integer(25));
+    u8* buffer1 = malloc(entry->schema->row_size);
+    row_serialize(row1, entry->schema, buffer1);
+    btree_insert(&btree, 1, buffer1, entry->schema->row_size);
+    free(buffer1);
+    row_free(row1);
+
+    // User 2: Bob, age 18
+    Row* row2 = row_create(3);
+    row_set_value(row2, 0, value_create_integer(2));
+    row_set_value(row2, 1, value_create_text("Bob"));
+    row_set_value(row2, 2, value_create_integer(18));
+    u8* buffer2 = malloc(entry->schema->row_size);
+    row_serialize(row2, entry->schema, buffer2);
+    btree_insert(&btree, 2, buffer2, entry->schema->row_size);
+    free(buffer2);
+    row_free(row2);
+}
+
+/**
+ * Create test users schema with age column (without catalog).
+ */
+static TableSchema* create_test_users_with_age_schema_standalone(void) {
+    Column columns[] = {
+        {.name = "id", .type = TYPE_INTEGER, .is_primary_key = true, .offset = 0},
+        {.name = "name", .type = TYPE_TEXT, .is_primary_key = false, .offset = 0},
+        {.name = "age", .type = TYPE_INTEGER, .is_primary_key = false, .offset = 0}
+    };
+    return schema_create("users", columns, 3);
+}
+
+/* ============================================================
+ * P4.8 Test 29: Filter JOIN Result - Qualified Column
+ * ============================================================ */
+
+/**
+ * Test: filter_join_result_where() with qualified column name.
+ * WHERE users.age > 20
+ */
+void test_filter_join_result_where_qualified(void) {
+    // Setup: Create users with age and orders
+    create_test_users_with_age();      // (1, "Alice", 25), (2, "Bob", 18)
+    create_test_orders_with_user_ids(); // (1, 1, 100), (2, 1, 200), (3, 2, 150)
+
+    // Parse SQL with WHERE clause
+    Parser* parser;
+    const char* sql = "SELECT * FROM users JOIN orders ON users.id = orders.user_id WHERE users.age > 20";
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+    TEST_ASSERT_NOT_NULL(ast->select.where);
+
+    // Execute JOIN to get full result
+    TableEntry* users = catalog_find_table(catalog, "users");
+    TableEntry* orders = catalog_find_table(catalog, "orders");
+
+    JoinContext ctx = {
+        .left_table = users,
+        .right_table = orders,
+        .on_condition = ast->select.join_clause->on_condition,
+        .catalog = catalog,
+        .pager = pager
+    };
+
+    ResultSet* joined_result = execute_nested_loop_join(&ctx);
+    TEST_ASSERT_NOT_NULL(joined_result);
+    TEST_ASSERT_EQUAL(3, joined_result->row_count);  // All 3 matches before filtering
+
+    // Apply WHERE filtering
+    ResultSet* filtered_result = filter_join_result_where(
+        joined_result,
+        ast->select.where,
+        users->schema,
+        orders->schema
+    );
+
+    // Verify: Only Alice's rows (age 25 > 20) should remain
+    TEST_ASSERT_NOT_NULL(filtered_result);
+    TEST_ASSERT_EQUAL(2, filtered_result->row_count);  // Alice has 2 orders
+    TEST_ASSERT_EQUAL(6, filtered_result->column_count);  // users(id, name, age) + orders(id, user_id, amount)
+
+    // Verify first row: Alice
+    TEST_ASSERT_EQUAL(1, filtered_result->rows[0][0]->data.integer_value);  // users.id
+    TEST_ASSERT_EQUAL_STRING("Alice", filtered_result->rows[0][1]->data.text_value);  // users.name
+    TEST_ASSERT_EQUAL(25, filtered_result->rows[0][2]->data.integer_value);  // users.age
+
+    // Verify second row: Also Alice
+    TEST_ASSERT_EQUAL(1, filtered_result->rows[1][0]->data.integer_value);
+    TEST_ASSERT_EQUAL_STRING("Alice", filtered_result->rows[1][1]->data.text_value);
+    TEST_ASSERT_EQUAL(25, filtered_result->rows[1][2]->data.integer_value);
+
+    // Cleanup
+    result_set_free(joined_result);
+    result_set_free(filtered_result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * P4.8 Test 30: Filter JOIN Result - Unqualified Column
+ * ============================================================ */
+
+/**
+ * Test: filter_join_result_where() with unqualified column name.
+ * WHERE age > 20 (should resolve to users.age via left-precedence)
+ */
+void test_filter_join_result_where_unqualified(void) {
+    // Setup
+    create_test_users_with_age();
+    create_test_orders_with_user_ids();
+
+    // Parse with unqualified WHERE
+    Parser* parser;
+    const char* sql = "SELECT * FROM users JOIN orders ON users.id = orders.user_id WHERE age > 20";
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_NOT_NULL(ast->select.where);
+
+    // Execute JOIN
+    TableEntry* users = catalog_find_table(catalog, "users");
+    TableEntry* orders = catalog_find_table(catalog, "orders");
+
+    JoinContext ctx = {
+        .left_table = users,
+        .right_table = orders,
+        .on_condition = ast->select.join_clause->on_condition,
+        .catalog = catalog,
+        .pager = pager
+    };
+
+    ResultSet* joined_result = execute_nested_loop_join(&ctx);
+    TEST_ASSERT_NOT_NULL(joined_result);
+
+    // Apply WHERE filtering
+    ResultSet* filtered_result = filter_join_result_where(
+        joined_result,
+        ast->select.where,
+        users->schema,
+        orders->schema
+    );
+
+    // Verify: Same as qualified version (left-precedence resolved "age" to "users.age")
+    TEST_ASSERT_NOT_NULL(filtered_result);
+    TEST_ASSERT_EQUAL(2, filtered_result->row_count);  // Alice's 2 orders
+
+    // Cleanup
+    result_set_free(joined_result);
+    result_set_free(filtered_result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * P4.8 Test 31: Filter JOIN Result - Complex Condition (AND)
+ * ============================================================ */
+
+/**
+ * Test: filter_join_result_where() with complex AND condition.
+ * WHERE users.age > 20 AND orders.amount > 100
+ */
+void test_filter_join_result_where_complex_and(void) {
+    // Setup
+    create_test_users_with_age();
+    create_test_orders_with_user_ids();
+
+    // Parse with complex WHERE
+    Parser* parser;
+    const char* sql = "SELECT * FROM users JOIN orders ON users.id = orders.user_id WHERE users.age > 20 AND orders.amount > 100";
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_NOT_NULL(ast->select.where);
+
+    // Execute JOIN
+    TableEntry* users = catalog_find_table(catalog, "users");
+    TableEntry* orders = catalog_find_table(catalog, "orders");
+
+    JoinContext ctx = {
+        .left_table = users,
+        .right_table = orders,
+        .on_condition = ast->select.join_clause->on_condition,
+        .catalog = catalog,
+        .pager = pager
+    };
+
+    ResultSet* joined_result = execute_nested_loop_join(&ctx);
+    TEST_ASSERT_NOT_NULL(joined_result);
+
+    // Apply WHERE filtering
+    ResultSet* filtered_result = filter_join_result_where(
+        joined_result,
+        ast->select.where,
+        users->schema,
+        orders->schema
+    );
+
+    // Verify: Only Alice (age 25 > 20) with order amount > 100
+    // Orders: (1, 1, 100), (2, 1, 200), (3, 2, 150)
+    // Alice has orders 100 and 200 - only 200 > 100
+    TEST_ASSERT_NOT_NULL(filtered_result);
+    TEST_ASSERT_EQUAL(1, filtered_result->row_count);  // Only order 2 (amount 200)
+
+    // Verify: Alice with order amount 200
+    TEST_ASSERT_EQUAL(1, filtered_result->rows[0][0]->data.integer_value);  // users.id
+    TEST_ASSERT_EQUAL_STRING("Alice", filtered_result->rows[0][1]->data.text_value);
+    TEST_ASSERT_EQUAL(200, filtered_result->rows[0][5]->data.integer_value);  // orders.amount
+
+    // Cleanup
+    result_set_free(joined_result);
+    result_set_free(filtered_result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * P4.8 Test 32: Filter JOIN Result - NULL WHERE (No Filtering)
+ * ============================================================ */
+
+/**
+ * Test: filter_join_result_where() with NULL WHERE clause.
+ * Should return all rows (cloned).
+ */
+void test_filter_join_result_where_null(void) {
+    // Setup
+    create_test_users_with_age();
+    create_test_orders_with_user_ids();
+
+    // Execute JOIN without WHERE clause
+    TableEntry* users = catalog_find_table(catalog, "users");
+    TableEntry* orders = catalog_find_table(catalog, "orders");
+
+    JoinContext ctx = {
+        .left_table = users,
+        .right_table = orders,
+        .on_condition = NULL,  // Simple equality for this test
+        .catalog = catalog,
+        .pager = pager
+    };
+
+    // Parse to get ON condition
+    Parser* parser;
+    Status status = parser_init("SELECT * FROM users JOIN orders ON users.id = orders.user_id", &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+    ASTNode* ast = parser_parse(parser);
+    ctx.on_condition = ast->select.join_clause->on_condition;
+
+    ResultSet* joined_result = execute_nested_loop_join(&ctx);
+    TEST_ASSERT_NOT_NULL(joined_result);
+    size_t original_count = joined_result->row_count;
+
+    // Apply WHERE filtering with NULL WHERE clause
+    ResultSet* filtered_result = filter_join_result_where(
+        joined_result,
+        NULL,  // No WHERE clause
+        users->schema,
+        orders->schema
+    );
+
+    // Verify: All rows returned (no filtering)
+    TEST_ASSERT_NOT_NULL(filtered_result);
+    TEST_ASSERT_EQUAL(original_count, filtered_result->row_count);
+    TEST_ASSERT_EQUAL(joined_result->column_count, filtered_result->column_count);
+
+    // Cleanup
+    result_set_free(joined_result);
+    result_set_free(filtered_result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * P4.8 Test 33: Filter JOIN Result - No Matches
+ * ============================================================ */
+
+/**
+ * Test: filter_join_result_where() with condition that matches nothing.
+ * WHERE users.age > 999
+ */
+void test_filter_join_result_where_no_matches(void) {
+    // Setup
+    create_test_users_with_age();
+    create_test_orders_with_user_ids();
+
+    // Parse with impossible condition
+    Parser* parser;
+    const char* sql = "SELECT * FROM users JOIN orders ON users.id = orders.user_id WHERE users.age > 999";
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_NOT_NULL(ast->select.where);
+
+    // Execute JOIN
+    TableEntry* users = catalog_find_table(catalog, "users");
+    TableEntry* orders = catalog_find_table(catalog, "orders");
+
+    JoinContext ctx = {
+        .left_table = users,
+        .right_table = orders,
+        .on_condition = ast->select.join_clause->on_condition,
+        .catalog = catalog,
+        .pager = pager
+    };
+
+    ResultSet* joined_result = execute_nested_loop_join(&ctx);
+    TEST_ASSERT_NOT_NULL(joined_result);
+    TEST_ASSERT(joined_result->row_count > 0);  // Has rows before filtering
+
+    // Apply WHERE filtering
+    ResultSet* filtered_result = filter_join_result_where(
+        joined_result,
+        ast->select.where,
+        users->schema,
+        orders->schema
+    );
+
+    // Verify: Empty result (no matches)
+    TEST_ASSERT_NOT_NULL(filtered_result);
+    TEST_ASSERT_EQUAL(0, filtered_result->row_count);
+    TEST_ASSERT_EQUAL(joined_result->column_count, filtered_result->column_count);  // Columns still defined
+
+    // Cleanup
+    result_set_free(joined_result);
+    result_set_free(filtered_result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -1533,6 +1900,13 @@ int main(void) {
     RUN_TEST(test_join_projection_mixed_qualified_unqualified);
     RUN_TEST(test_join_projection_column_order_preserved);
     RUN_TEST(test_join_projection_nonexistent_column_error);
+
+    // P4.8: WHERE filtering tests
+    RUN_TEST(test_filter_join_result_where_qualified);
+    RUN_TEST(test_filter_join_result_where_unqualified);
+    RUN_TEST(test_filter_join_result_where_complex_and);
+    RUN_TEST(test_filter_join_result_where_null);
+    RUN_TEST(test_filter_join_result_where_no_matches);
 
     return UNITY_END();
 }

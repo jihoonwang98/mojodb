@@ -744,6 +744,367 @@ void free_column_names(char** names, size_t count) {
     free(names);
 }
 
+/* ============================================================
+ * P4.8: WHERE Filtering in JOIN Context
+ * ============================================================ */
+
+/**
+ * P4.8: Forward declarations for WHERE evaluation
+ */
+static bool evaluate_where_in_join_context(
+    ASTNode* where_expr,
+    Value** row_values,
+    char** column_names,
+    size_t column_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+);
+
+static bool evaluate_where_condition_join(
+    ConditionNode* cond,
+    Value** row_values,
+    char** column_names,
+    size_t column_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+);
+
+static bool evaluate_where_logical_op_join(
+    LogicalOpNode* logical,
+    Value** row_values,
+    char** column_names,
+    size_t column_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+);
+
+static Value* resolve_where_operand_in_join(
+    ASTNode* operand,
+    Value** row_values,
+    char** column_names,
+    size_t column_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+);
+
+/**
+ * P4.8: Resolve operand to Value* in JOIN context (for WHERE clause).
+ *
+ * Similar to evaluate_join_operand(), but works with ResultSet row (array + column_names)
+ * instead of separate Row objects.
+ *
+ * @return Borrowed pointer to Value in row_values array, or NULL on error
+ */
+static Value* resolve_where_operand_in_join(
+    ASTNode* operand,
+    Value** row_values,
+    char** column_names,
+    size_t column_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+) {
+    if (!operand) {
+        return NULL;
+    }
+
+    switch (operand->type) {
+        case AST_QUALIFIED_IDENTIFIER: {
+            // Qualified: "table.column"
+            QualifiedIdentifierNode* qual = (QualifiedIdentifierNode*)operand;
+
+            // Build qualified name
+            char qualified_name[256];
+            snprintf(qualified_name, sizeof(qualified_name), "%s.%s",
+                    qual->table_name, qual->column_name);
+
+            // Find in column_names array
+            for (size_t i = 0; i < column_count; i++) {
+                if (strcmp(column_names[i], qualified_name) == 0) {
+                    return row_values[i];
+                }
+            }
+            return NULL;  // Column not found
+        }
+
+        case AST_IDENTIFIER: {
+            // Unqualified: "column" - use left-precedence
+            IdentifierNode* id = (IdentifierNode*)operand;
+
+            // Use resolve_join_column_index for unqualified resolution
+            int index = resolve_join_column_index(
+                id->name,
+                column_names,
+                column_count,
+                left_schema,
+                right_schema
+            );
+
+            if (index >= 0) {
+                return row_values[index];
+            }
+            return NULL;  // Column not found
+        }
+
+        case AST_LITERAL:
+            return ((LiteralNode*)operand)->value;
+
+        default:
+            return NULL;
+    }
+}
+
+/**
+ * P4.8: Evaluate CONDITION node in JOIN context (for WHERE clause).
+ *
+ * Evaluates both operands and compares them.
+ *
+ * @return true if condition matches, false otherwise
+ */
+static bool evaluate_where_condition_join(
+    ConditionNode* cond,
+    Value** row_values,
+    char** column_names,
+    size_t column_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+) {
+    if (!cond) {
+        return false;
+    }
+
+    // Evaluate left operand
+    Value* left_value = resolve_where_operand_in_join(
+        cond->left_operand,
+        row_values,
+        column_names,
+        column_count,
+        left_schema,
+        right_schema
+    );
+    if (!left_value) {
+        return false;
+    }
+
+    // Evaluate right operand
+    Value* right_value = resolve_where_operand_in_join(
+        cond->right_operand,
+        row_values,
+        column_names,
+        column_count,
+        left_schema,
+        right_schema
+    );
+    if (!right_value) {
+        return false;
+    }
+
+    // Compare values
+    return compare_values(left_value, cond->operator, right_value);
+}
+
+/**
+ * P4.8: Evaluate LOGICAL_OP node in JOIN context (for WHERE clause).
+ *
+ * Implements short-circuit evaluation for AND/OR.
+ *
+ * @return true if logical expression matches, false otherwise
+ */
+static bool evaluate_where_logical_op_join(
+    LogicalOpNode* logical,
+    Value** row_values,
+    char** column_names,
+    size_t column_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+) {
+    if (!logical) {
+        return false;
+    }
+
+    TokenType op = logical->operator;
+
+    // Handle AND (English and Korean)
+    if (op == TOKEN_AND || op == TOKEN_그리고) {
+        // Short-circuit: if left is false, return false
+        bool left_result = evaluate_where_in_join_context(
+            logical->left_condition,
+            row_values,
+            column_names,
+            column_count,
+            left_schema,
+            right_schema
+        );
+        if (!left_result) {
+            return false;
+        }
+
+        // Left is true, check right
+        return evaluate_where_in_join_context(
+            logical->right_condition,
+            row_values,
+            column_names,
+            column_count,
+            left_schema,
+            right_schema
+        );
+    }
+
+    // Handle OR (English and Korean)
+    if (op == TOKEN_OR || op == TOKEN_또는) {
+        // Short-circuit: if left is true, return true
+        bool left_result = evaluate_where_in_join_context(
+            logical->left_condition,
+            row_values,
+            column_names,
+            column_count,
+            left_schema,
+            right_schema
+        );
+        if (left_result) {
+            return true;
+        }
+
+        // Left is false, check right
+        return evaluate_where_in_join_context(
+            logical->right_condition,
+            row_values,
+            column_names,
+            column_count,
+            left_schema,
+            right_schema
+        );
+    }
+
+    return false;
+}
+
+/**
+ * P4.8: Evaluate WHERE expression in JOIN context.
+ *
+ * Dispatches to appropriate evaluator based on AST node type.
+ *
+ * @return true if row satisfies WHERE condition, false otherwise
+ */
+static bool evaluate_where_in_join_context(
+    ASTNode* where_expr,
+    Value** row_values,
+    char** column_names,
+    size_t column_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+) {
+    if (!where_expr) {
+        return true;  // No WHERE clause = all rows match
+    }
+
+    switch (where_expr->type) {
+        case AST_CONDITION:
+            return evaluate_where_condition_join(
+                (ConditionNode*)where_expr,
+                row_values,
+                column_names,
+                column_count,
+                left_schema,
+                right_schema
+            );
+
+        case AST_LOGICAL_OP:
+            return evaluate_where_logical_op_join(
+                (LogicalOpNode*)where_expr,
+                row_values,
+                column_names,
+                column_count,
+                left_schema,
+                right_schema
+            );
+
+        default:
+            return false;  // Unknown node type
+    }
+}
+
+/**
+ * P4.8: Filter JOIN result by WHERE clause.
+ *
+ * Applies WHERE clause filtering to a JOIN result.
+ * Creates a new ResultSet containing only rows that satisfy the WHERE condition.
+ *
+ * @param joined_result Full JOIN result to filter
+ * @param where_expr WHERE clause AST node (NULL = no filtering, returns clone)
+ * @param left_schema Left table schema (for column resolution)
+ * @param right_schema Right table schema (for column resolution)
+ * @return New ResultSet with filtered rows, or NULL on error
+ */
+ResultSet* filter_join_result_where(
+    ResultSet* joined_result,
+    ASTNode* where_expr,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+) {
+    if (!joined_result) {
+        return NULL;
+    }
+
+    // NULL WHERE → return clone (no filtering)
+    if (!where_expr) {
+        return result_set_clone(joined_result);
+    }
+
+    // Create new ResultSet with same columns
+    ResultSet* filtered = result_set_create(
+        (const char**)joined_result->column_names,
+        joined_result->column_count
+    );
+
+    if (!filtered) {
+        return NULL;
+    }
+
+    // Allocate rows array
+    if (joined_result->row_count > 0) {
+        filtered->rows = malloc(joined_result->row_count * sizeof(Value**));
+    }
+
+    // Iterate each row and evaluate WHERE condition
+    for (size_t i = 0; i < joined_result->row_count; i++) {
+        Value** row_values = joined_result->rows[i];
+
+        // Evaluate WHERE condition
+        bool matches = evaluate_where_in_join_context(
+            where_expr,
+            row_values,
+            joined_result->column_names,
+            joined_result->column_count,
+            left_schema,
+            right_schema
+        );
+
+        if (matches) {
+            // Deep copy row to filtered result
+            Value** filtered_row = malloc(joined_result->column_count * sizeof(Value*));
+
+            for (size_t col = 0; col < joined_result->column_count; col++) {
+                Value* src = row_values[col];
+
+                // Deep copy value
+                if (src->type == TYPE_INTEGER) {
+                    filtered_row[col] = value_create_integer(src->data.integer_value);
+                } else if (src->type == TYPE_TEXT) {
+                    filtered_row[col] = value_create_text(src->data.text_value);
+                } else {
+                    // Fallback for unexpected types
+                    filtered_row[col] = value_create_integer(0);
+                }
+            }
+
+            filtered->rows[filtered->row_count] = filtered_row;
+            filtered->row_count++;
+        }
+    }
+
+    return filtered;
+}
+
 /**
  * Nested Loop Join 알고리즘 실행
  *

@@ -554,17 +554,33 @@ static ExecuteResult* execute_select_with_join(Executor* executor, SelectNode* n
         return execute_result_create(STATUS_ERROR, "JOIN execution failed", NULL, 0);
     }
 
-    // P4.7: Apply column projection
-    ResultSet* projected_result = apply_column_projection(
+    // P4.8: Apply WHERE filtering BEFORE projection
+    ResultSet* filtered_result = filter_join_result_where(
         full_result,
-        node->columns,       // Requested columns (NULL = SELECT *)
-        node->column_count,  // Number of columns (0 = SELECT *)
+        node->where,         // WHERE clause (NULL = no filtering)
         left_table->schema,
         right_table->schema
     );
 
     // Free full result (no longer needed)
     result_set_free(full_result);
+
+    if (!filtered_result) {
+        // WHERE filtering error
+        return execute_result_create(STATUS_ERROR, "WHERE filtering failed", NULL, 0);
+    }
+
+    // P4.7: Apply column projection
+    ResultSet* projected_result = apply_column_projection(
+        filtered_result,
+        node->columns,       // Requested columns (NULL = SELECT *)
+        node->column_count,  // Number of columns (0 = SELECT *)
+        left_table->schema,
+        right_table->schema
+    );
+
+    // Free filtered result (no longer needed)
+    result_set_free(filtered_result);
 
     if (!projected_result) {
         // Column resolution error

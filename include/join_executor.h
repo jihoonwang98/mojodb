@@ -141,4 +141,24 @@ ResultSet* apply_column_projection(
     const TableSchema* right_schema
 );
 
+/**
+ * P4.8: Filter JOIN result by WHERE clause
+ *
+ * Applies WHERE clause filtering to a JOIN result.
+ * Evaluates each row against the WHERE condition and includes only matching rows.
+ * Supports both qualified ("table.column") and unqualified ("column") references.
+ *
+ * @param joined_result Full JOIN result to filter
+ * @param where_expr WHERE clause AST node (NULL = no filtering, returns clone)
+ * @param left_schema Left table schema (for column resolution)
+ * @param right_schema Right table schema (for column resolution)
+ * @return New ResultSet with filtered rows, or NULL on error
+ */
+ResultSet* filter_join_result_where(
+    ResultSet* joined_result,
+    ASTNode* where_expr,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+);
+
 #endif // JOIN_EXECUTOR_H
