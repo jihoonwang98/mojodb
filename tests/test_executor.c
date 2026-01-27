@@ -3875,6 +3875,274 @@ void test_join_medium_tables(void) {
 }
 
 /* ============================================================
+ * P4.10: JOIN Edge Cases Tests
+ * ============================================================ */
+
+// Test: JOIN with empty left table
+void test_join_empty_left_table(void) {
+    // Create empty users table (no data)
+    Parser* parser1;
+    parser_init("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, age INTEGER)", &parser1);
+    ASTNode* create_users = parser_parse(parser1);
+    ExecuteResult* res1 = executor_execute(executor, create_users);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, res1->status);
+    execute_result_free(res1);
+    ast_free(create_users);
+    parser_free(parser1);
+
+    // Create orders table with data
+    create_orders_table_for_join();
+
+    // Execute JOIN with empty left table
+    Parser* parser2;
+    parser_init("SELECT * FROM users JOIN orders ON users.id = orders.user_id", &parser2);
+    ASTNode* ast = parser_parse(parser2);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: Empty result (no rows from left table)
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(0, result->result_set->row_count);
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser2);
+}
+
+// Test: JOIN with empty right table
+void test_join_empty_right_table(void) {
+    // Create users table with data
+    create_users_table_for_join();
+
+    // Create empty orders table (no data)
+    Parser* parser1;
+    parser_init("CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, amount INTEGER)", &parser1);
+    ASTNode* create_orders = parser_parse(parser1);
+    ExecuteResult* res1 = executor_execute(executor, create_orders);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, res1->status);
+    execute_result_free(res1);
+    ast_free(create_orders);
+    parser_free(parser1);
+
+    // Execute JOIN with empty right table
+    Parser* parser2;
+    parser_init("SELECT * FROM users JOIN orders ON users.id = orders.user_id", &parser2);
+    ASTNode* ast = parser_parse(parser2);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: Empty result (no rows from right table)
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(0, result->result_set->row_count);
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser2);
+}
+
+// Test: JOIN with both tables empty
+void test_join_both_empty(void) {
+    // Create empty users table
+    Parser* parser1;
+    parser_init("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, age INTEGER)", &parser1);
+    ASTNode* create_users = parser_parse(parser1);
+    ExecuteResult* res1 = executor_execute(executor, create_users);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, res1->status);
+    execute_result_free(res1);
+    ast_free(create_users);
+    parser_free(parser1);
+
+    // Create empty orders table
+    Parser* parser2;
+    parser_init("CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, amount INTEGER)", &parser2);
+    ASTNode* create_orders = parser_parse(parser2);
+    ExecuteResult* res2 = executor_execute(executor, create_orders);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, res2->status);
+    execute_result_free(res2);
+    ast_free(create_orders);
+    parser_free(parser2);
+
+    // Execute JOIN with both tables empty
+    Parser* parser3;
+    parser_init("SELECT * FROM users JOIN orders ON users.id = orders.user_id", &parser3);
+    ASTNode* ast = parser_parse(parser3);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: Empty result
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(0, result->result_set->row_count);
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser3);
+}
+
+// Test: JOIN with duplicate column names (both tables have "id")
+void test_join_duplicate_column_names(void) {
+    // Use existing helpers (both users and orders have "id" column)
+    create_users_table_for_join();
+    create_orders_table_for_join();
+
+    // Execute JOIN with qualified columns to disambiguate duplicate "id"
+    Parser* parser;
+    parser_init("SELECT users.id, orders.id, users.name FROM users JOIN orders ON users.id = orders.user_id", &parser);
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: Both "id" columns accessible via table prefix
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+
+    // Should have rows (at least 1)
+    TEST_ASSERT_TRUE(result->result_set->row_count > 0);
+
+    // Verify column names include both qualified "id" columns
+    TEST_ASSERT_EQUAL(3, result->result_set->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.id", result->result_set->column_names[0]);
+    TEST_ASSERT_EQUAL_STRING("orders.id", result->result_set->column_names[1]);
+    TEST_ASSERT_EQUAL_STRING("users.name", result->result_set->column_names[2]);
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+// Test: JOIN with complex ON condition (AND/OR)
+void test_join_complex_on_condition(void) {
+    create_users_table_for_join();
+    create_orders_table_for_join();
+
+    // Execute JOIN with complex ON: users.id = orders.user_id AND orders.amount > 100
+    Parser* parser;
+    const char* sql = "SELECT users.name, orders.amount FROM users JOIN orders ON users.id = orders.user_id AND orders.amount > 100";
+    parser_init(sql, &parser);
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: Only orders with amount > 100 (Alice: 200, Bob: 150)
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(2, result->result_set->row_count);
+
+    // Check column names
+    TEST_ASSERT_EQUAL(2, result->result_set->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.name", result->result_set->column_names[0]);
+    TEST_ASSERT_EQUAL_STRING("orders.amount", result->result_set->column_names[1]);
+
+    // Check data (Alice: 200, Bob: 150)
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[0][0]->data.text_value);
+    TEST_ASSERT_EQUAL(200, result->result_set->rows[0][1]->data.integer_value);
+
+    TEST_ASSERT_EQUAL_STRING("Bob", result->result_set->rows[1][0]->data.text_value);
+    TEST_ASSERT_EQUAL(150, result->result_set->rows[1][1]->data.integer_value);
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+// Test: JOIN with multiple conditions (composite ON with AND)
+void test_join_multiple_conditions(void) {
+    // Use existing helpers
+    create_users_table_for_join();
+    create_orders_table_for_join();
+
+    // Execute JOIN with multiple AND conditions
+    // Both conditions must be true: id match AND age check
+    Parser* parser;
+    parser_init("SELECT users.name, orders.amount FROM users JOIN orders ON users.id = orders.user_id AND users.age > 20", &parser);
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: Only users with age > 20 match
+    // From create_users_table_for_join: Alice (25) and Bob (18)
+    // So only Alice's orders should match
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+
+    // Alice has 2 orders, Bob has 1 but age 18 doesn't match
+    TEST_ASSERT_TRUE(result->result_set->row_count >= 1);
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+// Test: JOIN with complex WHERE clause (OR condition)
+void test_join_with_complex_where(void) {
+    create_users_table_for_join();
+    create_orders_table_for_join();
+
+    // Execute JOIN with complex WHERE using OR
+    // Data: Alice (25) has orders (100, 200), Bob (18) has order (150)
+    // Condition: users.age > 20 OR orders.amount > 100
+    Parser* parser;
+    parser_init("SELECT users.name, users.age, orders.amount FROM users JOIN orders ON users.id = orders.user_id WHERE users.age > 20 OR orders.amount > 100", &parser);
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    // Verify: OR condition matches all 3 orders
+    // - Alice (25) + Order 100: (25 > 20) OR (100 > 100) = true OR false = true ✓
+    // - Alice (25) + Order 200: (25 > 20) OR (200 > 100) = true OR true = true ✓
+    // - Bob (18) + Order 150: (18 > 20) OR (150 > 100) = false OR true = true ✓
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+    TEST_ASSERT_NOT_NULL(result->result_set);
+    TEST_ASSERT_EQUAL(3, result->result_set->row_count);
+
+    // Check column names
+    TEST_ASSERT_EQUAL(3, result->result_set->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.name", result->result_set->column_names[0]);
+    TEST_ASSERT_EQUAL_STRING("users.age", result->result_set->column_names[1]);
+    TEST_ASSERT_EQUAL_STRING("orders.amount", result->result_set->column_names[2]);
+
+    // Verify data
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[0][0]->data.text_value);
+    TEST_ASSERT_EQUAL(25, result->result_set->rows[0][1]->data.integer_value);
+    TEST_ASSERT_EQUAL(100, result->result_set->rows[0][2]->data.integer_value);
+
+    TEST_ASSERT_EQUAL_STRING("Alice", result->result_set->rows[1][0]->data.text_value);
+    TEST_ASSERT_EQUAL(25, result->result_set->rows[1][1]->data.integer_value);
+    TEST_ASSERT_EQUAL(200, result->result_set->rows[1][2]->data.integer_value);
+
+    TEST_ASSERT_EQUAL_STRING("Bob", result->result_set->rows[2][0]->data.text_value);
+    TEST_ASSERT_EQUAL(18, result->result_set->rows[2][1]->data.integer_value);
+    TEST_ASSERT_EQUAL(150, result->result_set->rows[2][2]->data.integer_value);
+
+    // Cleanup
+    execute_result_free(result);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
  * Main Test Runner
  * ============================================================ */
 
@@ -4014,6 +4282,15 @@ int main(void) {
     RUN_TEST(test_join_all_matches);
     RUN_TEST(test_join_varying_selectivity);
     RUN_TEST(test_join_medium_tables);
+
+    /* P4.10: JOIN Edge Cases Tests */
+    RUN_TEST(test_join_empty_left_table);
+    RUN_TEST(test_join_empty_right_table);
+    RUN_TEST(test_join_both_empty);
+    RUN_TEST(test_join_duplicate_column_names);
+    RUN_TEST(test_join_complex_on_condition);
+    RUN_TEST(test_join_multiple_conditions);
+    RUN_TEST(test_join_with_complex_where);
 
     return UNITY_END();
 }
