@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "join_executor.h"
 #include "btree.h"
 #include "row.h"
@@ -333,6 +334,233 @@ static bool evaluate_join_logical_op(
     }
 
     return false;
+}
+
+/* ============================================================
+ * Column Resolution (P4.7)
+ * ============================================================ */
+
+/**
+ * P4.7: Resolve column name to index in joined columns array.
+ *
+ * Supports:
+ * - Qualified: "table.column" → exact match
+ * - Unqualified: "column" → left-precedence (try left table first)
+ *
+ * @param column_name Column to find (may be qualified or unqualified)
+ * @param joined_columns Array of qualified column names ["table.column", ...]
+ * @param column_count Size of joined_columns array
+ * @param left_schema Left table schema (for unqualified resolution)
+ * @param right_schema Right table schema (for unqualified resolution)
+ * @return Column index if found, -1 otherwise
+ */
+int resolve_join_column_index(
+    const char* column_name,
+    char** joined_columns,
+    size_t column_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+) {
+    if (!column_name || !joined_columns) {
+        return -1;
+    }
+
+    // Check if column_name contains '.' (qualified)
+    const char* dot = strchr(column_name, '.');
+
+    if (dot) {
+        // Qualified: "table.column" - exact match
+        for (size_t i = 0; i < column_count; i++) {
+            if (strcmp(joined_columns[i], column_name) == 0) {
+                return (int)i;
+            }
+        }
+        return -1;  // Not found
+    }
+
+    // Unqualified: "column" - try left table first (left-precedence)
+
+    // Try left table: "left_table.column"
+    char qualified_name[256];
+    snprintf(qualified_name, sizeof(qualified_name), "%s.%s",
+             left_schema->table_name, column_name);
+
+    for (size_t i = 0; i < column_count; i++) {
+        if (strcmp(joined_columns[i], qualified_name) == 0) {
+            return (int)i;
+        }
+    }
+
+    // Try right table: "right_table.column"
+    snprintf(qualified_name, sizeof(qualified_name), "%s.%s",
+             right_schema->table_name, column_name);
+
+    for (size_t i = 0; i < column_count; i++) {
+        if (strcmp(joined_columns[i], qualified_name) == 0) {
+            return (int)i;
+        }
+    }
+
+    return -1;  // Not found in either table
+}
+
+/**
+ * P4.7: Clone a ResultSet (deep copy).
+ *
+ * Used for SELECT * (no projection needed).
+ *
+ * @param original Original ResultSet
+ * @return Cloned ResultSet (deep copy), or NULL on error
+ */
+static ResultSet* result_set_clone(ResultSet* original) {
+    if (!original) {
+        return NULL;
+    }
+
+    // Copy column names
+    char** cloned_names = malloc(original->column_count * sizeof(char*));
+    for (size_t i = 0; i < original->column_count; i++) {
+        cloned_names[i] = strdup(original->column_names[i]);
+    }
+
+    // Create new ResultSet
+    ResultSet* cloned = result_set_create((const char**)cloned_names, original->column_count);
+
+    // Free the original cloned_names array (result_set_create made its own copies)
+    for (size_t i = 0; i < original->column_count; i++) {
+        free(cloned_names[i]);
+    }
+    free(cloned_names);
+
+    // Allocate rows array
+    if (original->row_count > 0) {
+        cloned->rows = malloc(original->row_count * sizeof(Value**));
+    }
+
+    // Copy all rows
+    for (size_t row_idx = 0; row_idx < original->row_count; row_idx++) {
+        Value** original_row = original->rows[row_idx];
+        Value** cloned_row = malloc(original->column_count * sizeof(Value*));
+
+        for (size_t col_idx = 0; col_idx < original->column_count; col_idx++) {
+            Value* orig_val = original_row[col_idx];
+
+            // Deep copy value
+            if (orig_val->type == TYPE_INTEGER) {
+                cloned_row[col_idx] = value_create_integer(orig_val->data.integer_value);
+            } else if (orig_val->type == TYPE_TEXT) {
+                cloned_row[col_idx] = value_create_text(orig_val->data.text_value);
+            }
+        }
+
+        cloned->rows[cloned->row_count] = cloned_row;
+        cloned->row_count++;
+    }
+
+    return cloned;
+}
+
+/**
+ * P4.7: Apply column projection to JOIN result.
+ *
+ * Filters full JOIN result to only include requested columns.
+ * Creates a new ResultSet with deep-copied values.
+ *
+ * @param full_result Full JOIN result (all columns)
+ * @param requested_columns Array of column names to include (may be qualified or unqualified)
+ * @param requested_count Number of requested columns (0 = SELECT *)
+ * @param left_schema Left table schema (for column resolution)
+ * @param right_schema Right table schema (for column resolution)
+ * @return New ResultSet with only requested columns, or NULL on error
+ */
+ResultSet* apply_column_projection(
+    ResultSet* full_result,
+    char** requested_columns,
+    size_t requested_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+) {
+    if (!full_result) {
+        return NULL;
+    }
+
+    // SELECT * (no projection)
+    if (!requested_columns || requested_count == 0) {
+        // Return copy of full result (no filtering)
+        return result_set_clone(full_result);
+    }
+
+    // Step 1: Resolve column names to indices
+    int* column_indices = malloc(requested_count * sizeof(int));
+    char** projected_names = malloc(requested_count * sizeof(char*));
+
+    for (size_t i = 0; i < requested_count; i++) {
+        // Resolve column name to index
+        int index = resolve_join_column_index(
+            requested_columns[i],
+            full_result->column_names,
+            full_result->column_count,
+            left_schema,
+            right_schema
+        );
+
+        if (index < 0) {
+            // Column not found - error
+            free(column_indices);
+            for (size_t j = 0; j < i; j++) {
+                free(projected_names[j]);
+            }
+            free(projected_names);
+            return NULL;
+        }
+
+        column_indices[i] = index;
+
+        // Use qualified name from full_result (already qualified)
+        projected_names[i] = strdup(full_result->column_names[index]);
+    }
+
+    // Step 2: Create new ResultSet with projected columns
+    ResultSet* projected = result_set_create((const char**)projected_names, requested_count);
+
+    // Free the original projected_names array (result_set_create made its own copies)
+    for (size_t i = 0; i < requested_count; i++) {
+        free(projected_names[i]);
+    }
+    free(projected_names);
+
+    // Allocate rows array
+    if (full_result->row_count > 0) {
+        projected->rows = malloc(full_result->row_count * sizeof(Value**));
+    }
+
+    // Step 3: Copy rows with only requested columns
+    for (size_t row_idx = 0; row_idx < full_result->row_count; row_idx++) {
+        Value** full_row = full_result->rows[row_idx];
+        Value** projected_row = malloc(requested_count * sizeof(Value*));
+
+        // Copy requested values
+        for (size_t col_idx = 0; col_idx < requested_count; col_idx++) {
+            int source_index = column_indices[col_idx];
+            Value* source_value = full_row[source_index];
+
+            // Deep copy value
+            if (source_value->type == TYPE_INTEGER) {
+                projected_row[col_idx] = value_create_integer(source_value->data.integer_value);
+            } else if (source_value->type == TYPE_TEXT) {
+                projected_row[col_idx] = value_create_text(source_value->data.text_value);
+            }
+        }
+
+        // Add projected row to ResultSet
+        projected->rows[projected->row_count] = projected_row;
+        projected->row_count++;
+    }
+
+    // Cleanup
+    free(column_indices);
+
+    return projected;
 }
 
 /* ============================================================

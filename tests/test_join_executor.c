@@ -817,6 +817,684 @@ void test_join_on_text_comparison(void) {
     parser_free(parser);
 }
 
+/* ============================================================
+ * P4.7: Column Projection Test Helpers
+ * ============================================================ */
+
+/**
+ * Create test joined column names array.
+ * Returns: ["users.id", "users.name", "orders.id", "orders.user_id", "orders.amount"]
+ */
+static char** create_test_joined_column_names(size_t* out_count) {
+    *out_count = 5;
+    char** names = malloc(5 * sizeof(char*));
+
+    names[0] = strdup("users.id");
+    names[1] = strdup("users.name");
+    names[2] = strdup("orders.id");
+    names[3] = strdup("orders.user_id");
+    names[4] = strdup("orders.amount");
+
+    return names;
+}
+
+/**
+ * Create test users schema (without catalog).
+ * Returns schema that must be freed with schema_free().
+ */
+static TableSchema* create_test_users_schema_standalone(void) {
+    Column columns[] = {
+        {.name = "id", .type = TYPE_INTEGER, .is_primary_key = true, .offset = 0},
+        {.name = "name", .type = TYPE_TEXT, .is_primary_key = false, .offset = 0}
+    };
+    return schema_create("users", columns, 2);
+}
+
+/**
+ * Create test orders schema (without catalog).
+ * Returns schema that must be freed with schema_free().
+ */
+static TableSchema* create_test_orders_schema_standalone(void) {
+    Column columns[] = {
+        {.name = "id", .type = TYPE_INTEGER, .is_primary_key = true, .offset = 0},
+        {.name = "user_id", .type = TYPE_INTEGER, .is_primary_key = false, .offset = 0},
+        {.name = "amount", .type = TYPE_INTEGER, .is_primary_key = false, .offset = 0}
+    };
+    return schema_create("orders", columns, 3);
+}
+
+/* ============================================================
+ * P4.7 Test 16: Resolve JOIN Column Index - Qualified
+ * ============================================================ */
+
+/**
+ * Test: resolve_join_column_index() with qualified column names.
+ *
+ * Tests exact match lookup for "table.column" format.
+ */
+void test_resolve_join_column_index_qualified(void) {
+    // Setup: joined column names
+    size_t count;
+    char** column_names = create_test_joined_column_names(&count);
+
+    TableSchema* left_schema = create_test_users_schema_standalone();
+    TableSchema* right_schema = create_test_orders_schema_standalone();
+
+    // Test: Find "users.name" (should be at index 1)
+    int index = resolve_join_column_index(
+        "users.name",
+        column_names,
+        count,
+        left_schema,
+        right_schema
+    );
+
+    TEST_ASSERT_EQUAL(1, index);
+
+    // Test: Find "orders.amount" (should be at index 4)
+    index = resolve_join_column_index(
+        "orders.amount",
+        column_names,
+        count,
+        left_schema,
+        right_schema
+    );
+
+    TEST_ASSERT_EQUAL(4, index);
+
+    // Test: Non-existent column "users.age" (should return -1)
+    index = resolve_join_column_index(
+        "users.age",
+        column_names,
+        count,
+        left_schema,
+        right_schema
+    );
+
+    TEST_ASSERT_EQUAL(-1, index);
+
+    // Cleanup
+    free_column_names(column_names, count);
+    schema_free(left_schema);
+    schema_free(right_schema);
+}
+
+/* ============================================================
+ * P4.7 Test 17: Resolve JOIN Column Index - Unqualified
+ * ============================================================ */
+
+/**
+ * Test: resolve_join_column_index() with unqualified column names.
+ *
+ * Tests left-precedence: tries left table first, then right table.
+ */
+void test_resolve_join_column_index_unqualified(void) {
+    // Setup
+    size_t count;
+    char** column_names = create_test_joined_column_names(&count);
+
+    TableSchema* left_schema = create_test_users_schema_standalone();
+    TableSchema* right_schema = create_test_orders_schema_standalone();
+
+    // Test: "name" exists only in users (left table)
+    // Should resolve to "users.name" (index 1)
+    int index = resolve_join_column_index(
+        "name",
+        column_names,
+        count,
+        left_schema,
+        right_schema
+    );
+
+    TEST_ASSERT_EQUAL(1, index);  // users.name
+
+    // Test: "amount" exists only in orders (right table)
+    // Should resolve to "orders.amount" (index 4)
+    index = resolve_join_column_index(
+        "amount",
+        column_names,
+        count,
+        left_schema,
+        right_schema
+    );
+
+    TEST_ASSERT_EQUAL(4, index);  // orders.amount
+
+    // Test: "user_id" exists only in orders (right table)
+    // Should resolve to "orders.user_id" (index 3)
+    index = resolve_join_column_index(
+        "user_id",
+        column_names,
+        count,
+        left_schema,
+        right_schema
+    );
+
+    TEST_ASSERT_EQUAL(3, index);  // orders.user_id
+
+    // Test: Non-existent column "age" (should return -1)
+    index = resolve_join_column_index(
+        "age",
+        column_names,
+        count,
+        left_schema,
+        right_schema
+    );
+
+    TEST_ASSERT_EQUAL(-1, index);
+
+    // Cleanup
+    free_column_names(column_names, count);
+    schema_free(left_schema);
+    schema_free(right_schema);
+}
+
+/* ============================================================
+ * P4.7 Test 18: Resolve JOIN Column Index - Ambiguous
+ * ============================================================ */
+
+/**
+ * Test: resolve_join_column_index() with ambiguous column names.
+ *
+ * Both tables have "id" column. Should resolve to left table (left-precedence).
+ */
+void test_resolve_join_column_index_ambiguous(void) {
+    // Setup
+    size_t count;
+    char** column_names = create_test_joined_column_names(&count);
+
+    TableSchema* left_schema = create_test_users_schema_standalone();
+    TableSchema* right_schema = create_test_orders_schema_standalone();
+
+    // Test: "id" exists in both tables
+    // Should resolve to "users.id" (index 0) due to left-precedence
+    int index = resolve_join_column_index(
+        "id",
+        column_names,
+        count,
+        left_schema,
+        right_schema
+    );
+
+    TEST_ASSERT_EQUAL(0, index);  // users.id (left-precedence)
+
+    // Test: Explicitly request "orders.id" (should be index 2)
+    index = resolve_join_column_index(
+        "orders.id",
+        column_names,
+        count,
+        left_schema,
+        right_schema
+    );
+
+    TEST_ASSERT_EQUAL(2, index);  // orders.id
+
+    // Cleanup
+    free_column_names(column_names, count);
+    schema_free(left_schema);
+    schema_free(right_schema);
+}
+
+/* ============================================================
+ * P4.7: Projection Test Helpers
+ * ============================================================ */
+
+/**
+ * Create a full JOIN result for projection testing.
+ * Columns: ["users.id", "users.name", "orders.id", "orders.user_id", "orders.amount"]
+ * Rows: [(1, "Alice", 10, 1, 100), (1, "Alice", 20, 1, 200)]
+ */
+static ResultSet* create_test_full_join_result(void) {
+    size_t count;
+    char** column_names = create_test_joined_column_names(&count);
+
+    ResultSet* result = result_set_create(column_names, count);
+
+    // Free the original column_names array (result_set_create made its own copies)
+    free_column_names(column_names, count);
+
+    // Row 1: (1, "Alice", 10, 1, 100)
+    Value** row1 = malloc(5 * sizeof(Value*));
+    row1[0] = value_create_integer(1);       // users.id
+    row1[1] = value_create_text("Alice");    // users.name
+    row1[2] = value_create_integer(10);      // orders.id
+    row1[3] = value_create_integer(1);       // orders.user_id
+    row1[4] = value_create_integer(100);     // orders.amount
+
+    result->rows = realloc(result->rows, (result->row_count + 1) * sizeof(Value**));
+    result->rows[result->row_count] = row1;
+    result->row_count++;
+
+    // Row 2: (1, "Alice", 20, 1, 200)
+    Value** row2 = malloc(5 * sizeof(Value*));
+    row2[0] = value_create_integer(1);       // users.id
+    row2[1] = value_create_text("Alice");    // users.name
+    row2[2] = value_create_integer(20);      // orders.id
+    row2[3] = value_create_integer(1);       // orders.user_id
+    row2[4] = value_create_integer(200);     // orders.amount
+
+    result->rows = realloc(result->rows, (result->row_count + 1) * sizeof(Value**));
+    result->rows[result->row_count] = row2;
+    result->row_count++;
+
+    return result;
+}
+
+/* ============================================================
+ * P4.7 Test 19: Apply Column Projection - Specific Columns
+ * ============================================================ */
+
+void test_apply_column_projection_specific_columns(void) {
+    // Setup: Full ResultSet with all columns
+    ResultSet* full_result = create_test_full_join_result();
+
+    TableSchema* left_schema = create_test_users_schema_standalone();
+    TableSchema* right_schema = create_test_orders_schema_standalone();
+
+    // Projection: SELECT users.name, orders.amount
+    char* requested_columns[] = {"users.name", "orders.amount"};
+    size_t requested_count = 2;
+
+    ResultSet* projected = apply_column_projection(
+        full_result,
+        requested_columns,
+        requested_count,
+        left_schema,
+        right_schema
+    );
+
+    // Verify: Only 2 columns returned
+    TEST_ASSERT_NOT_NULL(projected);
+    TEST_ASSERT_EQUAL(2, projected->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.name", projected->column_names[0]);
+    TEST_ASSERT_EQUAL_STRING("orders.amount", projected->column_names[1]);
+
+    // Verify: Row data correct
+    TEST_ASSERT_EQUAL(2, projected->row_count);
+    TEST_ASSERT_EQUAL_STRING("Alice", projected->rows[0][0]->data.text_value);
+    TEST_ASSERT_EQUAL(100, projected->rows[0][1]->data.integer_value);
+
+    TEST_ASSERT_EQUAL_STRING("Alice", projected->rows[1][0]->data.text_value);
+    TEST_ASSERT_EQUAL(200, projected->rows[1][1]->data.integer_value);
+
+    // Cleanup
+    result_set_free(full_result);
+    result_set_free(projected);
+    schema_free(left_schema);
+    schema_free(right_schema);
+}
+
+/* ============================================================
+ * P4.7 Test 20: Apply Column Projection - SELECT *
+ * ============================================================ */
+
+void test_apply_column_projection_select_star(void) {
+    // Setup
+    ResultSet* full_result = create_test_full_join_result();
+
+    TableSchema* left_schema = create_test_users_schema_standalone();
+    TableSchema* right_schema = create_test_orders_schema_standalone();
+
+    // columns=NULL means SELECT *
+    ResultSet* projected = apply_column_projection(
+        full_result,
+        NULL,  // SELECT *
+        0,
+        left_schema,
+        right_schema
+    );
+
+    // Verify: All columns returned (no filtering)
+    TEST_ASSERT_NOT_NULL(projected);
+    TEST_ASSERT_EQUAL(full_result->column_count, projected->column_count);
+    TEST_ASSERT_EQUAL(full_result->row_count, projected->row_count);
+
+    // Verify column names match
+    for (size_t i = 0; i < projected->column_count; i++) {
+        TEST_ASSERT_EQUAL_STRING(full_result->column_names[i], projected->column_names[i]);
+    }
+
+    // Cleanup
+    result_set_free(full_result);
+    result_set_free(projected);
+    schema_free(left_schema);
+    schema_free(right_schema);
+}
+
+/* ============================================================
+ * P4.7 Test 21: Apply Column Projection - Unqualified
+ * ============================================================ */
+
+void test_apply_column_projection_unqualified(void) {
+    // Setup
+    ResultSet* full_result = create_test_full_join_result();
+
+    TableSchema* left_schema = create_test_users_schema_standalone();
+    TableSchema* right_schema = create_test_orders_schema_standalone();
+
+    // Test: SELECT name, amount (unqualified)
+    char* requested_columns[] = {"name", "amount"};
+    size_t requested_count = 2;
+
+    ResultSet* projected = apply_column_projection(
+        full_result,
+        requested_columns,
+        requested_count,
+        left_schema,
+        right_schema
+    );
+
+    // Verify: Resolved with left-precedence
+    TEST_ASSERT_NOT_NULL(projected);
+    TEST_ASSERT_EQUAL(2, projected->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.name", projected->column_names[0]);  // Left-precedence
+    TEST_ASSERT_EQUAL_STRING("orders.amount", projected->column_names[1]);
+
+    // Cleanup
+    result_set_free(full_result);
+    result_set_free(projected);
+    schema_free(left_schema);
+    schema_free(right_schema);
+}
+
+/* ============================================================
+ * P4.7 Test 22: Apply Column Projection - Invalid Column
+ * ============================================================ */
+
+void test_apply_column_projection_invalid_column(void) {
+    // Setup
+    ResultSet* full_result = create_test_full_join_result();
+
+    TableSchema* left_schema = create_test_users_schema_standalone();
+    TableSchema* right_schema = create_test_orders_schema_standalone();
+
+    // Test: SELECT users.age (column doesn't exist)
+    char* requested_columns[] = {"users.age"};
+    size_t requested_count = 1;
+
+    ResultSet* projected = apply_column_projection(
+        full_result,
+        requested_columns,
+        requested_count,
+        left_schema,
+        right_schema
+    );
+
+    // Verify: Returns NULL (error case)
+    TEST_ASSERT_NULL(projected);
+
+    // Cleanup
+    result_set_free(full_result);
+    schema_free(left_schema);
+    schema_free(right_schema);
+}
+
+/* ============================================================
+ * P4.7 Test 23: JOIN with Column Projection Integration
+ * ============================================================ */
+
+void test_join_with_column_projection_integration(void) {
+    // Setup: Create test tables
+    // users: (1, "User1"), (2, "User2")
+    // orders: (1, 1, 100), (2, 1, 200), (3, 2, 150)
+    create_test_users_table(2);
+    create_test_orders_with_user_ids();
+
+    // Parse: SELECT users.name, orders.amount FROM users JOIN orders ON users.id = orders.user_id
+    const char* sql = "SELECT users.name, orders.amount FROM users JOIN orders ON users.id = orders.user_id";
+    Parser* parser;
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+    TEST_ASSERT_EQUAL(AST_SELECT, ast->type);
+    TEST_ASSERT_NOT_NULL(ast->select.join_clause);
+
+    // Execute via executor (should apply projection)
+    Executor* executor = executor_init(catalog, pager);
+    ExecuteResult* exec_result = executor_execute(executor, ast);
+
+    TEST_ASSERT_NOT_NULL(exec_result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, exec_result->status);
+    TEST_ASSERT_NOT_NULL(exec_result->result_set);
+
+    // Verify: Only 2 columns (not all 5)
+    ResultSet* result = exec_result->result_set;
+    TEST_ASSERT_EQUAL(2, result->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.name", result->column_names[0]);
+    TEST_ASSERT_EQUAL_STRING("orders.amount", result->column_names[1]);
+
+    // Verify: 3 matching rows
+    // (User1 has 2 orders: 100, 200; User2 has 1 order: 150)
+    TEST_ASSERT_EQUAL(3, result->row_count);
+
+    // Row 1: User1, 100
+    TEST_ASSERT_EQUAL_STRING("User1", result->rows[0][0]->data.text_value);
+    TEST_ASSERT_EQUAL(100, result->rows[0][1]->data.integer_value);
+
+    // Row 2: User1, 200
+    TEST_ASSERT_EQUAL_STRING("User1", result->rows[1][0]->data.text_value);
+    TEST_ASSERT_EQUAL(200, result->rows[1][1]->data.integer_value);
+
+    // Row 3: User2, 150
+    TEST_ASSERT_EQUAL_STRING("User2", result->rows[2][0]->data.text_value);
+    TEST_ASSERT_EQUAL(150, result->rows[2][1]->data.integer_value);
+
+    // Cleanup
+    execute_result_free(exec_result);
+    executor_free(executor);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * P4.7 Test 24: Projection with Duplicate Column Names
+ * ============================================================ */
+
+void test_join_projection_duplicate_column_names(void) {
+    // Both tables have "id" column
+    // SELECT id FROM users JOIN orders ON users.id = orders.user_id
+    // "id" should resolve to "users.id" (left-precedence)
+
+    create_test_users_table(2);
+    create_test_orders_with_user_ids();
+
+    const char* sql = "SELECT id FROM users JOIN orders ON users.id = orders.user_id";
+    Parser* parser;
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    Executor* executor = executor_init(catalog, pager);
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+
+    // Verify: "id" resolved to "users.id" (left-precedence)
+    TEST_ASSERT_EQUAL(1, result->result_set->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.id", result->result_set->column_names[0]);
+
+    // Verify data: should be users.id values (1, 1, 2)
+    TEST_ASSERT_EQUAL(3, result->result_set->row_count);
+    TEST_ASSERT_EQUAL(1, result->result_set->rows[0][0]->data.integer_value);
+    TEST_ASSERT_EQUAL(1, result->result_set->rows[1][0]->data.integer_value);
+    TEST_ASSERT_EQUAL(2, result->result_set->rows[2][0]->data.integer_value);
+
+    // Cleanup
+    execute_result_free(result);
+    executor_free(executor);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * P4.7 Test 25: All Columns from One Table
+ * ============================================================ */
+
+void test_join_projection_all_columns_from_one_table(void) {
+    // SELECT users.id, users.name FROM users JOIN orders ...
+    // Only columns from left table
+
+    create_test_users_table(2);
+    create_test_orders_with_user_ids();
+
+    const char* sql = "SELECT users.id, users.name FROM users JOIN orders ON users.id = orders.user_id";
+    Parser* parser;
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    Executor* executor = executor_init(catalog, pager);
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+
+    // Verify: Only users columns
+    TEST_ASSERT_EQUAL(2, result->result_set->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.id", result->result_set->column_names[0]);
+    TEST_ASSERT_EQUAL_STRING("users.name", result->result_set->column_names[1]);
+
+    // Verify data
+    TEST_ASSERT_EQUAL(3, result->result_set->row_count);
+    TEST_ASSERT_EQUAL(1, result->result_set->rows[0][0]->data.integer_value);
+    TEST_ASSERT_EQUAL_STRING("User1", result->result_set->rows[0][1]->data.text_value);
+
+    // Cleanup
+    execute_result_free(result);
+    executor_free(executor);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * P4.7 Test 26: Mixed Qualified/Unqualified
+ * ============================================================ */
+
+void test_join_projection_mixed_qualified_unqualified(void) {
+    // SELECT users.id, name, orders.amount FROM users JOIN orders ...
+    // Mix of qualified and unqualified
+
+    create_test_users_table(2);
+    create_test_orders_with_user_ids();
+
+    const char* sql = "SELECT users.id, name, orders.amount FROM users JOIN orders ON users.id = orders.user_id";
+    Parser* parser;
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    Executor* executor = executor_init(catalog, pager);
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+
+    // Verify: All 3 columns resolved correctly
+    TEST_ASSERT_EQUAL(3, result->result_set->column_count);
+    TEST_ASSERT_EQUAL_STRING("users.id", result->result_set->column_names[0]);
+    TEST_ASSERT_EQUAL_STRING("users.name", result->result_set->column_names[1]);  // "name" → "users.name"
+    TEST_ASSERT_EQUAL_STRING("orders.amount", result->result_set->column_names[2]);
+
+    // Verify data
+    TEST_ASSERT_EQUAL(3, result->result_set->row_count);
+    TEST_ASSERT_EQUAL(1, result->result_set->rows[0][0]->data.integer_value);
+    TEST_ASSERT_EQUAL_STRING("User1", result->result_set->rows[0][1]->data.text_value);
+    TEST_ASSERT_EQUAL(100, result->result_set->rows[0][2]->data.integer_value);
+
+    // Cleanup
+    execute_result_free(result);
+    executor_free(executor);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * P4.7 Test 27: Column Order Preserved
+ * ============================================================ */
+
+void test_join_projection_column_order_preserved(void) {
+    // SELECT orders.amount, users.name FROM users JOIN orders ...
+    // Order should match SELECT clause (right table column first)
+
+    create_test_users_table(2);
+    create_test_orders_with_user_ids();
+
+    const char* sql = "SELECT orders.amount, users.name FROM users JOIN orders ON users.id = orders.user_id";
+    Parser* parser;
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    Executor* executor = executor_init(catalog, pager);
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    TEST_ASSERT_NOT_NULL(result);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, result->status);
+
+    // Verify: Order preserved (amount first, name second)
+    TEST_ASSERT_EQUAL(2, result->result_set->column_count);
+    TEST_ASSERT_EQUAL_STRING("orders.amount", result->result_set->column_names[0]);  // First
+    TEST_ASSERT_EQUAL_STRING("users.name", result->result_set->column_names[1]);     // Second
+
+    // Verify data order
+    TEST_ASSERT_EQUAL(3, result->result_set->row_count);
+    TEST_ASSERT_EQUAL(100, result->result_set->rows[0][0]->data.integer_value);  // amount first
+    TEST_ASSERT_EQUAL_STRING("User1", result->result_set->rows[0][1]->data.text_value);  // name second
+
+    // Cleanup
+    execute_result_free(result);
+    executor_free(executor);
+    ast_free(ast);
+    parser_free(parser);
+}
+
+/* ============================================================
+ * P4.7 Test 28: Nonexistent Column Error
+ * ============================================================ */
+
+void test_join_projection_nonexistent_column_error(void) {
+    // SELECT users.age FROM users JOIN orders ...
+    // "age" doesn't exist in users table
+
+    create_test_users_table(2);
+    create_test_orders_with_user_ids();
+
+    const char* sql = "SELECT users.age FROM users JOIN orders ON users.id = orders.user_id";
+    Parser* parser;
+    Status status = parser_init(sql, &parser);
+    TEST_ASSERT_EQUAL(STATUS_SUCCESS, status);
+
+    ASTNode* ast = parser_parse(parser);
+    TEST_ASSERT_NOT_NULL(ast);
+
+    Executor* executor = executor_init(catalog, pager);
+    ExecuteResult* result = executor_execute(executor, ast);
+
+    TEST_ASSERT_NOT_NULL(result);
+
+    // Verify: Error status
+    TEST_ASSERT_EQUAL(STATUS_ERROR, result->status);
+    TEST_ASSERT_NULL(result->result_set);
+    TEST_ASSERT_NOT_NULL(result->message);
+
+    // Cleanup
+    execute_result_free(result);
+    executor_free(executor);
+    ast_free(ast);
+    parser_free(parser);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -838,6 +1516,23 @@ int main(void) {
     RUN_TEST(test_join_on_no_matches);
     RUN_TEST(test_join_on_type_mismatch);
     RUN_TEST(test_join_on_text_comparison);
+
+    // P4.7: Column projection tests
+    RUN_TEST(test_resolve_join_column_index_qualified);
+    RUN_TEST(test_resolve_join_column_index_unqualified);
+    RUN_TEST(test_resolve_join_column_index_ambiguous);
+    RUN_TEST(test_apply_column_projection_specific_columns);
+    RUN_TEST(test_apply_column_projection_select_star);
+    RUN_TEST(test_apply_column_projection_unqualified);
+    RUN_TEST(test_apply_column_projection_invalid_column);
+    RUN_TEST(test_join_with_column_projection_integration);
+
+    // P4.7: Edge case tests
+    RUN_TEST(test_join_projection_duplicate_column_names);
+    RUN_TEST(test_join_projection_all_columns_from_one_table);
+    RUN_TEST(test_join_projection_mixed_qualified_unqualified);
+    RUN_TEST(test_join_projection_column_order_preserved);
+    RUN_TEST(test_join_projection_nonexistent_column_error);
 
     return UNITY_END();
 }

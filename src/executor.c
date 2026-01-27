@@ -513,6 +513,7 @@ ExecuteResult* execute_select(Executor* executor, SelectNode* node) {
  * Execute SELECT with JOIN clause
  *
  * P4.5: Supports single INNER JOIN with ON condition (stub evaluation)
+ * P4.7: Supports column projection for JOIN results
  * P4.8: Will support multiple JOINs and complex conditions
  */
 static ExecuteResult* execute_select_with_join(Executor* executor, SelectNode* node) {
@@ -546,19 +547,36 @@ static ExecuteResult* execute_select_with_join(Executor* executor, SelectNode* n
         .pager = executor->pager
     };
 
-    // Execute nested loop join
-    ResultSet* result = execute_nested_loop_join(&ctx);
+    // Execute nested loop join (returns full result with all columns)
+    ResultSet* full_result = execute_nested_loop_join(&ctx);
 
-    if (!result) {
+    if (!full_result) {
         return execute_result_create(STATUS_ERROR, "JOIN execution failed", NULL, 0);
+    }
+
+    // P4.7: Apply column projection
+    ResultSet* projected_result = apply_column_projection(
+        full_result,
+        node->columns,       // Requested columns (NULL = SELECT *)
+        node->column_count,  // Number of columns (0 = SELECT *)
+        left_table->schema,
+        right_table->schema
+    );
+
+    // Free full result (no longer needed)
+    result_set_free(full_result);
+
+    if (!projected_result) {
+        // Column resolution error
+        return execute_result_create(STATUS_ERROR, "Column not found in JOIN result", NULL, 0);
     }
 
     // Success message
     char success_msg[256];
     snprintf(success_msg, sizeof(success_msg),
-             "%zu row(s) selected from JOIN", result->row_count);
+             "%zu row(s) selected from JOIN", projected_result->row_count);
 
-    return execute_result_create(STATUS_SUCCESS, success_msg, result, result->row_count);
+    return execute_result_create(STATUS_SUCCESS, success_msg, projected_result, projected_result->row_count);
 }
 
 ExecuteResult* execute_update(Executor* executor, UpdateNode* node) {

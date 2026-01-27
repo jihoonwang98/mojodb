@@ -99,4 +99,46 @@ char** create_joined_column_names(
  */
 void free_column_names(char** names, size_t count);
 
+/**
+ * P4.7: Resolve column name to index in joined columns array
+ *
+ * Supports both qualified ("table.column") and unqualified ("column") references.
+ * For unqualified columns, uses left-precedence (tries left table first).
+ *
+ * @param column_name Column to find (qualified or unqualified)
+ * @param joined_columns Array of qualified column names ["table.column", ...]
+ * @param column_count Size of joined_columns array
+ * @param left_schema Left table schema (for unqualified resolution)
+ * @param right_schema Right table schema (for unqualified resolution)
+ * @return Column index if found, -1 otherwise
+ */
+int resolve_join_column_index(
+    const char* column_name,
+    char** joined_columns,
+    size_t column_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+);
+
+/**
+ * P4.7: Apply column projection to JOIN result
+ *
+ * Filters full JOIN result to only include requested columns.
+ * Creates a new ResultSet with deep-copied values.
+ *
+ * @param full_result Full JOIN result (all columns)
+ * @param requested_columns Array of column names to include (NULL = SELECT *)
+ * @param requested_count Number of requested columns (0 = SELECT *)
+ * @param left_schema Left table schema (for column resolution)
+ * @param right_schema Right table schema (for column resolution)
+ * @return New ResultSet with only requested columns, or NULL on error
+ */
+ResultSet* apply_column_projection(
+    ResultSet* full_result,
+    char** requested_columns,
+    size_t requested_count,
+    const TableSchema* left_schema,
+    const TableSchema* right_schema
+);
+
 #endif // JOIN_EXECUTOR_H
