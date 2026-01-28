@@ -97,6 +97,46 @@ static Status catalog_serialize(const Catalog* catalog, Page* page) {
         }
     }
 
+    // Write index count
+    write_u32_le(ptr + offset, (u32)catalog->index_count);
+    offset += 4;
+
+    // Write each index
+    for (size_t i = 0; i < catalog->index_count; i++) {
+        const IndexEntry* entry = &catalog->indexes[i];
+
+        // Write index_name
+        u32 index_name_len = (u32)strlen(entry->index_name);
+        write_u32_le(ptr + offset, index_name_len);
+        offset += 4;
+        memcpy(ptr + offset, entry->index_name, index_name_len);
+        offset += index_name_len;
+
+        // Write table_name
+        u32 table_name_len = (u32)strlen(entry->table_name);
+        write_u32_le(ptr + offset, table_name_len);
+        offset += 4;
+        memcpy(ptr + offset, entry->table_name, table_name_len);
+        offset += table_name_len;
+
+        // Write column_name
+        u32 column_name_len = (u32)strlen(entry->column_name);
+        write_u32_le(ptr + offset, column_name_len);
+        offset += 4;
+        memcpy(ptr + offset, entry->column_name, column_name_len);
+        offset += column_name_len;
+
+        // Write root_page
+        write_u32_le(ptr + offset, entry->root_page);
+        offset += 4;
+
+        // Write is_unique
+        ptr[offset++] = entry->is_unique ? 1 : 0;
+
+        // Write is_primary_key
+        ptr[offset++] = entry->is_primary_key ? 1 : 0;
+    }
+
     if (offset > PAGE_SIZE) {
         fprintf(stderr, "Error: Catalog too large to fit in one page\n");
         return STATUS_ERROR;
@@ -117,8 +157,8 @@ static Status catalog_deserialize(Catalog* catalog, const Page* page) {
     offset += 4;
 
     // Allocate tables array
-    catalog->capacity = table_count > 0 ? table_count : INITIAL_CAPACITY;
-    catalog->tables = calloc(catalog->capacity, sizeof(TableEntry));
+    catalog->table_capacity = table_count > 0 ? table_count : INITIAL_CAPACITY;
+    catalog->tables = calloc(catalog->table_capacity, sizeof(TableEntry));
     if (!catalog->tables) {
         return STATUS_ERROR;
     }
@@ -202,6 +242,81 @@ static Status catalog_deserialize(Catalog* catalog, const Page* page) {
         catalog->table_count++;
     }
 
+    // Read index count (check if data exists for backward compatibility)
+    if (offset + 4 > PAGE_SIZE) {
+        // Old format without indexes - initialize empty
+        catalog->index_count = 0;
+        catalog->index_capacity = INITIAL_CAPACITY;
+        catalog->indexes = calloc(INITIAL_CAPACITY, sizeof(IndexEntry));
+        if (!catalog->indexes) {
+            return STATUS_ERROR;
+        }
+        return STATUS_SUCCESS;
+    }
+
+    u32 index_count = read_u32_le(ptr + offset);
+    offset += 4;
+
+    // Allocate indexes array
+    catalog->index_capacity = index_count > 0 ? index_count : INITIAL_CAPACITY;
+    catalog->indexes = calloc(catalog->index_capacity, sizeof(IndexEntry));
+    if (!catalog->indexes) {
+        return STATUS_ERROR;
+    }
+
+    // Read each index
+    for (u32 i = 0; i < index_count; i++) {
+        IndexEntry* entry = &catalog->indexes[i];
+
+        // Read index_name
+        u32 index_name_len = read_u32_le(ptr + offset);
+        offset += 4;
+        entry->index_name = malloc(index_name_len + 1);
+        if (!entry->index_name) {
+            return STATUS_ERROR;
+        }
+        memcpy(entry->index_name, ptr + offset, index_name_len);
+        entry->index_name[index_name_len] = '\0';
+        offset += index_name_len;
+
+        // Read table_name
+        u32 table_name_len = read_u32_le(ptr + offset);
+        offset += 4;
+        entry->table_name = malloc(table_name_len + 1);
+        if (!entry->table_name) {
+            free(entry->index_name);
+            return STATUS_ERROR;
+        }
+        memcpy(entry->table_name, ptr + offset, table_name_len);
+        entry->table_name[table_name_len] = '\0';
+        offset += table_name_len;
+
+        // Read column_name
+        u32 column_name_len = read_u32_le(ptr + offset);
+        offset += 4;
+        entry->column_name = malloc(column_name_len + 1);
+        if (!entry->column_name) {
+            free(entry->index_name);
+            free(entry->table_name);
+            return STATUS_ERROR;
+        }
+        memcpy(entry->column_name, ptr + offset, column_name_len);
+        entry->column_name[column_name_len] = '\0';
+        offset += column_name_len;
+
+        // Read root_page
+        entry->root_page = read_u32_le(ptr + offset);
+        offset += 4;
+
+        // Read is_unique
+        entry->is_unique = (ptr[offset++] != 0);
+
+        // Read is_primary_key
+        entry->is_primary_key = (ptr[offset++] != 0);
+    }
+
+    catalog->index_count = index_count;
+
     return STATUS_SUCCESS;
 }
 
@@ -221,7 +336,10 @@ Catalog* catalog_init(Pager* pager) {
 
     catalog->tables = NULL;
     catalog->table_count = 0;
-    catalog->capacity = 0;
+    catalog->table_capacity = 0;
+    catalog->indexes = NULL;
+    catalog->index_count = 0;
+    catalog->index_capacity = 0;
     catalog->pager = pager;
 
     // Read metadata page to get schema_root
@@ -237,9 +355,13 @@ Catalog* catalog_init(Pager* pager) {
     // If schema_root is INVALID_PAGE_NUM, this is a new database
     if (schema_root == INVALID_PAGE_NUM) {
         // Initialize empty catalog
-        catalog->capacity = INITIAL_CAPACITY;
-        catalog->tables = calloc(catalog->capacity, sizeof(TableEntry));
-        if (!catalog->tables) {
+        catalog->table_capacity = INITIAL_CAPACITY;
+        catalog->tables = calloc(catalog->table_capacity, sizeof(TableEntry));
+        catalog->index_capacity = INITIAL_CAPACITY;
+        catalog->indexes = calloc(catalog->index_capacity, sizeof(IndexEntry));
+        if (!catalog->tables || !catalog->indexes) {
+            free(catalog->tables);
+            free(catalog->indexes);
             free(catalog);
             return NULL;
         }
@@ -306,14 +428,14 @@ Status catalog_create_table(Catalog* catalog, TableSchema* schema) {
     }
 
     // Expand catalog if needed
-    if (catalog->table_count >= catalog->capacity) {
-        size_t new_capacity = catalog->capacity * 2;
+    if (catalog->table_count >= catalog->table_capacity) {
+        size_t new_capacity = catalog->table_capacity * 2;
         TableEntry* new_tables = realloc(catalog->tables, new_capacity * sizeof(TableEntry));
         if (!new_tables) {
             return STATUS_ERROR;
         }
         catalog->tables = new_tables;
-        catalog->capacity = new_capacity;
+        catalog->table_capacity = new_capacity;
     }
 
     // Add table to catalog
@@ -375,6 +497,189 @@ Status catalog_drop_table(Catalog* catalog, const char* table_name) {
     catalog->table_count--;
 
     // Save catalog to disk
+    return catalog_save(catalog);
+}
+
+/* ============================================================
+ * Index Management Functions
+ * ============================================================ */
+
+Status catalog_create_index(Catalog* catalog,
+                           const char* index_name,
+                           const char* table_name,
+                           const char* column_name,
+                           bool is_unique,
+                           bool is_primary_key) {
+    if (!catalog || !index_name || !table_name || !column_name) {
+        return STATUS_ERROR;
+    }
+
+    // 1. Check for duplicate index name
+    if (catalog_find_index(catalog, index_name) != NULL) {
+        fprintf(stderr, "Error: Index '%s' already exists\n", index_name);
+        return STATUS_ERROR;
+    }
+
+    // 2. Validate table exists
+    TableEntry* table = catalog_find_table(catalog, table_name);
+    if (!table) {
+        fprintf(stderr, "Error: Table '%s' does not exist\n", table_name);
+        return STATUS_ERROR;
+    }
+
+    // 3. Validate column exists in table
+    const Column* col = schema_find_column(table->schema, column_name);
+    if (!col) {
+        fprintf(stderr, "Error: Column '%s' does not exist in table '%s'\n",
+                column_name, table_name);
+        return STATUS_ERROR;
+    }
+
+    // 4. Allocate root page for index B-tree
+    page_num_t root_page;
+    Status status = pager_allocate_page(catalog->pager, &root_page);
+    if (status != STATUS_SUCCESS) {
+        fprintf(stderr, "Error: Failed to allocate page for index\n");
+        return STATUS_ERROR;
+    }
+
+    // Initialize root page as empty index leaf node
+    // Note: For now, we use table_leaf structure since index pages
+    // are not yet implemented. This will be updated in later phases.
+    Page page;
+    memset(&page, 0, sizeof(Page));
+
+    // Set page header (use INDEX_LEAF type)
+    page.table_leaf.header.page_type = PAGE_TYPE_INDEX_LEAF;
+    page.table_leaf.header.flags = 0;
+    page.table_leaf.header.cell_count = 0;
+    page.table_leaf.header.cell_content_offset = PAGE_SIZE;
+    page.table_leaf.header.free_block_offset = 0;
+
+    // Set B-tree node header
+    page.table_leaf.btree_header.is_root = 1;
+    page.table_leaf.btree_header.reserved = 0;
+    page.table_leaf.btree_header.parent = INVALID_PAGE_NUM;
+
+    // Set next_leaf
+    page.table_leaf.next_leaf = INVALID_PAGE_NUM;
+
+    status = pager_write_page(catalog->pager, root_page, &page);
+    if (status != STATUS_SUCCESS) {
+        pager_free_page(catalog->pager, root_page);
+        return STATUS_ERROR;
+    }
+
+    // 5. Expand index array if needed
+    if (catalog->index_count >= catalog->index_capacity) {
+        size_t new_capacity = catalog->index_capacity * 2;
+        IndexEntry* new_indexes = realloc(catalog->indexes,
+                                         new_capacity * sizeof(IndexEntry));
+        if (!new_indexes) {
+            pager_free_page(catalog->pager, root_page);
+            return STATUS_ERROR;
+        }
+        catalog->indexes = new_indexes;
+        catalog->index_capacity = new_capacity;
+    }
+
+    // 6. Create IndexEntry
+    IndexEntry* entry = &catalog->indexes[catalog->index_count];
+
+    entry->index_name = strdup(index_name);
+    entry->table_name = strdup(table_name);
+    entry->column_name = strdup(column_name);
+    entry->root_page = root_page;
+    entry->is_unique = is_unique;
+    entry->is_primary_key = is_primary_key;
+
+    if (!entry->index_name || !entry->table_name || !entry->column_name) {
+        free(entry->index_name);
+        free(entry->table_name);
+        free(entry->column_name);
+        pager_free_page(catalog->pager, root_page);
+        return STATUS_ERROR;
+    }
+
+    catalog->index_count++;
+
+    // 7. Persist catalog
+    return catalog_save(catalog);
+}
+
+IndexEntry* catalog_find_index(const Catalog* catalog, const char* index_name) {
+    if (!catalog || !index_name) {
+        return NULL;
+    }
+
+    for (size_t i = 0; i < catalog->index_count; i++) {
+        if (strcmp(catalog->indexes[i].index_name, index_name) == 0) {
+            return &catalog->indexes[i];
+        }
+    }
+
+    return NULL;
+}
+
+IndexEntry* catalog_find_index_for_column(const Catalog* catalog,
+                                          const char* table_name,
+                                          const char* column_name) {
+    if (!catalog || !table_name || !column_name) {
+        return NULL;
+    }
+
+    for (size_t i = 0; i < catalog->index_count; i++) {
+        IndexEntry* index = &catalog->indexes[i];
+        if (strcmp(index->table_name, table_name) == 0 &&
+            strcmp(index->column_name, column_name) == 0) {
+            return index;
+        }
+    }
+
+    return NULL;
+}
+
+Status catalog_drop_index(Catalog* catalog, const char* index_name) {
+    if (!catalog || !index_name) {
+        return STATUS_ERROR;
+    }
+
+    // Find index
+    size_t index_pos = 0;
+    bool found = false;
+    for (size_t i = 0; i < catalog->index_count; i++) {
+        if (strcmp(catalog->indexes[i].index_name, index_name) == 0) {
+            index_pos = i;
+            found = true;
+            break;
+        }
+    }
+
+    if (!found) {
+        fprintf(stderr, "Error: Index '%s' not found\n", index_name);
+        return STATUS_ERROR;
+    }
+
+    IndexEntry* entry = &catalog->indexes[index_pos];
+
+    // Free index B-tree pages
+    pager_free_page(catalog->pager, entry->root_page);
+
+    // Free strings
+    free(entry->index_name);
+    free(entry->table_name);
+    free(entry->column_name);
+
+    // Shift remaining indexes
+    if (index_pos < catalog->index_count - 1) {
+        memmove(&catalog->indexes[index_pos],
+                &catalog->indexes[index_pos + 1],
+                (catalog->index_count - index_pos - 1) * sizeof(IndexEntry));
+    }
+
+    catalog->index_count--;
+
+    // Persist catalog
     return catalog_save(catalog);
 }
 
@@ -442,6 +747,16 @@ void catalog_free(Catalog* catalog) {
             schema_free(catalog->tables[i].schema);
         }
         free(catalog->tables);
+    }
+
+    // Free all indexes
+    if (catalog->indexes) {
+        for (size_t i = 0; i < catalog->index_count; i++) {
+            free(catalog->indexes[i].index_name);
+            free(catalog->indexes[i].table_name);
+            free(catalog->indexes[i].column_name);
+        }
+        free(catalog->indexes);
     }
 
     free(catalog);

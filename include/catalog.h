@@ -23,6 +23,30 @@ typedef struct {
 } TableEntry;
 
 /* ============================================================
+ * Index Entry Structure
+ * ============================================================ */
+
+/**
+ * IndexEntry - Represents an index in the catalog
+ *
+ * Each index has:
+ * - index_name: Unique identifier for the index
+ * - table_name: Name of the table this index belongs to
+ * - column_name: Name of the column being indexed
+ * - root_page: Root page number of the index's B-tree
+ * - is_unique: Whether this is a UNIQUE index
+ * - is_primary_key: Whether this was auto-created for PRIMARY KEY
+ */
+typedef struct {
+    char* index_name;          // Index name (owned, must free)
+    char* table_name;          // Referenced table (owned, must free)
+    char* column_name;         // Indexed column (owned, must free)
+    page_num_t root_page;      // Root page of index B-tree
+    bool is_unique;            // UNIQUE constraint flag
+    bool is_primary_key;       // Auto-created for PK flag
+} IndexEntry;
+
+/* ============================================================
  * Catalog Structure
  * ============================================================ */
 
@@ -40,7 +64,12 @@ typedef struct {
 typedef struct {
     TableEntry* tables;      // Array of table entries (owned, must free)
     size_t table_count;      // Number of tables
-    size_t capacity;         // Allocated capacity
+    size_t table_capacity;   // Allocated capacity for tables
+
+    IndexEntry* indexes;     // Array of index entries (owned, must free)
+    size_t index_count;      // Number of indexes
+    size_t index_capacity;   // Allocated capacity for indexes
+
     Pager* pager;            // Pager instance (not owned)
 } Catalog;
 
@@ -99,6 +128,78 @@ TableEntry* catalog_find_table(const Catalog* catalog, const char* table_name);
  * @return            STATUS_SUCCESS on success, STATUS_ERROR if not found
  */
 Status catalog_drop_table(Catalog* catalog, const char* table_name);
+
+/* ============================================================
+ * Index Management Functions
+ * ============================================================ */
+
+/**
+ * Create a new index in the catalog.
+ *
+ * This function:
+ * 1. Validates that the index name is unique
+ * 2. Validates that the table and column exist
+ * 3. Allocates a root page for the index B-tree
+ * 4. Adds the index to the catalog
+ * 5. Persists the catalog to disk
+ *
+ * @param catalog      Catalog instance
+ * @param index_name   Unique name for the index
+ * @param table_name   Name of table to index
+ * @param column_name  Name of column to index
+ * @param is_unique    Whether this is a UNIQUE index
+ * @param is_primary_key Whether this is auto-created for PRIMARY KEY
+ * @return             STATUS_SUCCESS on success, STATUS_ERROR on failure
+ */
+Status catalog_create_index(Catalog* catalog,
+                           const char* index_name,
+                           const char* table_name,
+                           const char* column_name,
+                           bool is_unique,
+                           bool is_primary_key);
+
+/**
+ * Find an index by name.
+ *
+ * @param catalog     Catalog instance
+ * @param index_name  Name of index to find
+ * @return            Pointer to IndexEntry if found, NULL otherwise
+ *
+ * Note: The returned pointer is owned by the catalog; do not free it.
+ */
+IndexEntry* catalog_find_index(const Catalog* catalog, const char* index_name);
+
+/**
+ * Find an index for a specific table column.
+ *
+ * Used by query optimizer to check if an index exists for a column.
+ * If multiple indexes exist on the same column, returns the first one.
+ *
+ * @param catalog     Catalog instance
+ * @param table_name  Name of table
+ * @param column_name Name of column
+ * @return            Pointer to IndexEntry if found, NULL otherwise
+ *
+ * Note: The returned pointer is owned by the catalog; do not free it.
+ */
+IndexEntry* catalog_find_index_for_column(const Catalog* catalog,
+                                          const char* table_name,
+                                          const char* column_name);
+
+/**
+ * Drop an index from the catalog.
+ *
+ * This function:
+ * 1. Finds the index by name
+ * 2. Frees the index's B-tree pages
+ * 3. Removes the index from the catalog
+ * 4. Persists the catalog to disk
+ *
+ * @param catalog     Catalog instance
+ * @param index_name  Name of index to drop
+ * @return            STATUS_SUCCESS on success, STATUS_ERROR if not found
+ */
+Status catalog_drop_index(Catalog* catalog, const char* index_name);
 
 /**
  * Get the number of tables in the catalog.
