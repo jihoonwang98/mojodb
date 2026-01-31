@@ -268,6 +268,20 @@ Status btree_search(BTree* btree, BTreeKey key, u8** payload_out, u32* size_out)
 Status btree_insert(BTree* btree, BTreeKey key, const u8* payload, u32 payload_size);
 
 /*
+ * Insert allowing duplicate keys (for indexes)
+ *
+ * Like btree_insert, but allows duplicate keys. When inserting a duplicate,
+ * the new entry is added AFTER existing entries with the same key.
+ *
+ * @param btree         B-tree instance
+ * @param key           Key to insert
+ * @param payload       Payload data to store
+ * @param payload_size  Size of payload in bytes
+ * @return              STATUS_SUCCESS or error code
+ */
+Status btree_insert_allow_dup(BTree* btree, BTreeKey key, const u8* payload, u32 payload_size);
+
+/*
  * Delete a key from the B-tree
  *
  * Removes a key-value pair from the tree. Handles merging and rebalancing
@@ -349,6 +363,115 @@ bool cursor_at_end(Cursor* cursor);
  * @return        STATUS_SUCCESS or error code
  */
 Status cursor_close(Cursor* cursor);
+
+/* ============================================================
+ * Index-Specific Cursor Operations (P5.3)
+ * ============================================================ */
+
+/*
+ * Position cursor at a specific key
+ *
+ * Navigates the B-tree to find the exact key or insertion point.
+ * If key exists: cursor positioned at that cell, returns STATUS_SUCCESS
+ * If key doesn't exist: cursor positioned at insertion point (next greater key),
+ *                       returns STATUS_NOT_FOUND (but cursor is still positioned)
+ *
+ * This is the foundation for index lookups and range queries.
+ *
+ * @param cursor Cursor to position
+ * @param key    Target key to seek
+ * @return       STATUS_SUCCESS if exact match found,
+ *               STATUS_NOT_FOUND if not found (cursor at insertion point),
+ *               STATUS_ERROR on error
+ */
+Status cursor_seek(Cursor* cursor, BTreeKey key);
+
+/*
+ * Position cursor at first key >= target
+ *
+ * Finds the first key greater than or equal to the target key.
+ * Critical for range query starting positions.
+ *
+ * @param cursor Cursor to position
+ * @param key    Target key (minimum)
+ * @return       STATUS_SUCCESS if positioned at key >= target,
+ *               STATUS_NOT_FOUND if no key >= target exists,
+ *               STATUS_ERROR on error
+ */
+Status cursor_seek_gte(Cursor* cursor, BTreeKey key);
+
+/* ============================================================
+ * Range Query Support (P5.3)
+ * ============================================================ */
+
+/*
+ * Range query result structure
+ *
+ * Stores results from btree_search_range().
+ * Contains parallel arrays of keys and payloads.
+ */
+typedef struct {
+    BTreeKey* keys;        /* Array of keys in range [min, max] */
+    u8** payloads;         /* Array of payload pointers (each must be freed) */
+    u32* payload_sizes;    /* Array of payload sizes */
+    size_t count;          /* Number of results */
+    size_t capacity;       /* Allocated capacity */
+} RangeResult;
+
+/*
+ * Search for all keys in range [min_key, max_key]
+ *
+ * Performs an efficient range scan using:
+ * 1. cursor_seek_gte() to find the start position
+ * 2. cursor_advance() to scan sequentially
+ * 3. next_leaf pointers for multi-page traversal
+ *
+ * Returns all matching keys in sorted order.
+ *
+ * @param btree   B-tree to search
+ * @param min_key Minimum key (inclusive)
+ * @param max_key Maximum key (inclusive)
+ * @return        RangeResult with all matching keys (caller must free with range_result_free)
+ */
+RangeResult* btree_search_range(BTree* btree, BTreeKey min_key, BTreeKey max_key);
+
+/*
+ * Free a RangeResult structure
+ *
+ * Frees all allocated memory including keys, payloads, and the structure itself.
+ *
+ * @param result RangeResult to free (can be NULL)
+ */
+void range_result_free(RangeResult* result);
+
+/* ============================================================
+ * Index Operations (P5.3)
+ * ============================================================ */
+
+/*
+ * Index payload structure
+ *
+ * For index leaf cells, the payload contains just the primary key
+ * that maps to the indexed column value.
+ *
+ * Format: column_value (key) → primary_key (payload)
+ */
+typedef struct __attribute__((packed)) {
+    i64 primary_key;  /* 8 bytes - primary key of the row */
+} IndexPayload;
+
+/*
+ * Insert (column_value → primary_key) mapping into index B-tree
+ *
+ * Inserts a new entry into an index, mapping a column value to a primary key.
+ * Handles duplicates by allowing multiple entries with the same key.
+ *
+ * @param btree        Index B-tree
+ * @param column_value Indexed column value (the key)
+ * @param primary_key  Primary key to map to (stored in payload)
+ * @return             STATUS_SUCCESS or error code
+ */
+Status btree_insert_index(BTree* btree, BTreeKey column_value, i64 primary_key);
 
 /* ============================================================
  * Compile-time Validation

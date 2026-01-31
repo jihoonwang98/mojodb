@@ -494,6 +494,45 @@ static u16 leaf_node_find_insert_position(const Page* page, BTreeKey key, bool* 
 }
 
 /*
+ * Helper: Find insertion position allowing duplicates
+ *
+ * Like leaf_node_find_insert_position, but when key exists,
+ * returns position AFTER all existing duplicate keys.
+ * Used for index B-trees where duplicates are allowed.
+ *
+ * @param page Leaf page to search
+ * @param key  Key to find position for
+ * @return     Index where key should be inserted (after duplicates)
+ */
+static u16 leaf_node_find_insert_position_allow_dup(const Page* page, BTreeKey key) {
+    u16 cell_count = page->generic.header.cell_count;
+
+    /* Empty node - insert at position 0 */
+    if (cell_count == 0) {
+        return 0;
+    }
+
+    /* Binary search for first key > target (insert before first greater key) */
+    u16 left = 0;
+    u16 right = cell_count;
+
+    while (left < right) {
+        u16 mid = left + (right - left) / 2;
+
+        CellPointer cell_ptr = ((CellPointer*)(page->raw + LEAF_NODE_HEADER_SIZE))[mid];
+        LeafCell* cell = (LeafCell*)(page->raw + cell_ptr);
+
+        if (cell->key <= key) {
+            left = mid + 1;  /* Move past equal keys */
+        } else {
+            right = mid;
+        }
+    }
+
+    return left;  /* Insert after all duplicates */
+}
+
+/*
  * Helper: Split a full root leaf node
  *
  * When the root is a leaf and it's full, we need to split it.
@@ -1234,7 +1273,8 @@ follow_child:
     }
 
     /* If child is leaf, we're done */
-    if (child_page.generic.header.page_type == PAGE_TYPE_TABLE_LEAF) {
+    if (child_page.generic.header.page_type == PAGE_TYPE_TABLE_LEAF ||
+        child_page.generic.header.page_type == PAGE_TYPE_INDEX_LEAF) {
         *leaf_num_out = child_page_num;
         return STATUS_SUCCESS;
     }
@@ -1270,7 +1310,8 @@ Status btree_insert(BTree* btree, BTreeKey key, const u8* payload, u32 payload_s
     }
 
     /* Handle based on root type */
-    if (page.generic.header.page_type == PAGE_TYPE_TABLE_LEAF) {
+    if (page.generic.header.page_type == PAGE_TYPE_TABLE_LEAF ||
+        page.generic.header.page_type == PAGE_TYPE_INDEX_LEAF) {
         /* Root is a leaf */
         u16 cell_count = page.generic.header.cell_count;
 
@@ -1289,7 +1330,8 @@ Status btree_insert(BTree* btree, BTreeKey key, const u8* payload, u32 payload_s
         /* Insert into non-full root leaf */
         return insert_into_leaf(btree, btree->root_page_num, key, payload, payload_size);
 
-    } else if (page.generic.header.page_type == PAGE_TYPE_TABLE_INTERNAL) {
+    } else if (page.generic.header.page_type == PAGE_TYPE_TABLE_INTERNAL ||
+               page.generic.header.page_type == PAGE_TYPE_INDEX_INTERNAL) {
         /* Root is internal - find the correct leaf */
         page_num_t leaf_num;
         s = find_leaf_for_key(btree, &page, key, &leaf_num);
@@ -1328,7 +1370,8 @@ static page_num_t find_leftmost_leaf(BTree* btree) {
             return INVALID_PAGE_NUM;
         }
 
-        if (page.generic.header.page_type == PAGE_TYPE_TABLE_LEAF) {
+        if (page.generic.header.page_type == PAGE_TYPE_TABLE_LEAF ||
+            page.generic.header.page_type == PAGE_TYPE_INDEX_LEAF) {
             return current;
         }
 
@@ -1580,6 +1623,418 @@ Status cursor_close(Cursor* cursor) {
 
     free(cursor);
     return STATUS_SUCCESS;
+}
+
+/* ============================================================
+ * Index-Specific Cursor Operations (P5.3)
+ * ============================================================ */
+
+/*
+ * Helper: Find insertion point in leaf for a given key
+ *
+ * Binary search variant that returns the index where a key should be inserted.
+ * Returns the index of the first key >= target.
+ *
+ * @param page Leaf page to search
+ * @param key  Target key
+ * @return     Insertion point index (0 to cell_count)
+ */
+static u16 find_insertion_point(const Page* page, BTreeKey key) {
+    u16 cell_count = page->generic.header.cell_count;
+
+    /* Binary search for first key >= target */
+    u16 left = 0;
+    u16 right = cell_count;
+
+    while (left < right) {
+        u16 mid = left + (right - left) / 2;
+
+        /* Get cell pointer */
+        CellPointer cell_ptr = ((CellPointer*)(page->raw + LEAF_NODE_HEADER_SIZE))[mid];
+
+        /* Get cell */
+        LeafCell* cell = (LeafCell*)(page->raw + cell_ptr);
+
+        if (cell->key < key) {
+            left = mid + 1;
+        } else {
+            right = mid;
+        }
+    }
+
+    return left;  /* Insertion point */
+}
+
+/*
+ * Helper: Find child page for a given key in internal node
+ *
+ * Traverses internal node to find which child to follow for a given key.
+ *
+ * @param page Internal page
+ * @param key  Target key
+ * @return     Child page number to follow
+ */
+static page_num_t find_child_for_key(const Page* page, BTreeKey key) {
+    u16 cell_count = page->generic.header.cell_count;
+
+    /* Search through internal cells */
+    for (u16 i = 0; i < cell_count; i++) {
+        CellPointer cell_ptr = ((CellPointer*)(page->raw + INTERNAL_NODE_HEADER_TOTAL))[i];
+        InternalCell* cell = (InternalCell*)(page->raw + cell_ptr);
+
+        /* If key < cell->key, follow left child */
+        if (key < cell->key) {
+            return cell->left_child;
+        }
+    }
+
+    /* Key >= all keys, follow rightmost child */
+    return page->table_internal.internal_header.right_child;
+}
+
+/*
+ * Position cursor at a specific key
+ *
+ * Navigates the B-tree to find the exact key or insertion point.
+ * If key exists: cursor positioned at that cell, returns STATUS_SUCCESS
+ * If key doesn't exist: cursor positioned at insertion point (next greater key),
+ *                       returns STATUS_NOT_FOUND (but cursor is still positioned)
+ *
+ * @param cursor Cursor to position
+ * @param key    Target key to seek
+ * @return       STATUS_SUCCESS if exact match found,
+ *               STATUS_NOT_FOUND if not found (cursor at insertion point),
+ *               STATUS_ERROR on error
+ */
+Status cursor_seek(Cursor* cursor, BTreeKey key) {
+    if (!cursor || !cursor->btree) {
+        return STATUS_ERROR;
+    }
+
+    /* Start from root */
+    page_num_t current_page = cursor->btree->root_page_num;
+
+    /* Navigate down to leaf */
+    while (true) {
+        Page page;
+        Status s = pager_read_page(cursor->btree->pager, current_page, &page);
+        if (s != STATUS_SUCCESS) {
+            return s;
+        }
+
+        PageType page_type = page.generic.header.page_type;
+
+        /* If leaf, search for key */
+        if (page_type == PAGE_TYPE_TABLE_LEAF || page_type == PAGE_TYPE_INDEX_LEAF) {
+            /* Try exact match first using existing helper */
+            int cell_index = leaf_node_find_key(&page, key);
+
+            cursor->current_page = current_page;
+
+            if (cell_index >= 0) {
+                /* Found exact match */
+                cursor->cell_index = cell_index;
+                cursor->at_end = false;
+                return STATUS_SUCCESS;
+            } else {
+                /* Not found - position at insertion point */
+                cursor->cell_index = find_insertion_point(&page, key);
+                cursor->at_end = (cursor->cell_index >= page.generic.header.cell_count);
+                return STATUS_NOT_FOUND;
+            }
+        }
+
+        /* If internal, find child to follow */
+        if (page_type == PAGE_TYPE_TABLE_INTERNAL || page_type == PAGE_TYPE_INDEX_INTERNAL) {
+            current_page = find_child_for_key(&page, key);
+        } else {
+            return STATUS_ERROR;  /* Unknown page type */
+        }
+    }
+}
+
+/*
+ * Position cursor at first key >= target
+ *
+ * Finds the first key greater than or equal to the target key.
+ * Critical for range query starting positions.
+ *
+ * @param cursor Cursor to position
+ * @param key    Target key (minimum)
+ * @return       STATUS_SUCCESS if positioned at key >= target,
+ *               STATUS_NOT_FOUND if no key >= target exists,
+ *               STATUS_ERROR on error
+ */
+Status cursor_seek_gte(Cursor* cursor, BTreeKey key) {
+    if (!cursor) {
+        return STATUS_ERROR;
+    }
+
+    /* Seek to key (exact or insertion point) */
+    Status status = cursor_seek(cursor, key);
+
+    /* If exact match, we're done */
+    if (status == STATUS_SUCCESS) {
+        return STATUS_SUCCESS;
+    }
+
+    /* If at insertion point, verify current key >= target */
+    if (!cursor->at_end) {
+        BTreeKey current_key;
+        Status s = cursor_get_key(cursor, &current_key);
+        if (s == STATUS_SUCCESS && current_key >= key) {
+            return STATUS_SUCCESS;
+        }
+    }
+
+    /* No key >= target found */
+    return STATUS_NOT_FOUND;
+}
+
+/* ============================================================
+ * Range Query Support (P5.3)
+ * ============================================================ */
+
+/*
+ * Search for all keys in range [min_key, max_key]
+ *
+ * Performs an efficient range scan using:
+ * 1. cursor_seek_gte() to find the start position
+ * 2. cursor_advance() to scan sequentially
+ * 3. next_leaf pointers for multi-page traversal
+ *
+ * @param btree   B-tree to search
+ * @param min_key Minimum key (inclusive)
+ * @param max_key Maximum key (inclusive)
+ * @return        RangeResult with all matching keys (caller must free)
+ */
+RangeResult* btree_search_range(BTree* btree, BTreeKey min_key, BTreeKey max_key) {
+    if (!btree) {
+        return NULL;
+    }
+
+    /* Allocate result structure */
+    RangeResult* result = malloc(sizeof(RangeResult));
+    if (!result) {
+        return NULL;
+    }
+
+    result->capacity = 16;  /* Initial capacity */
+    result->count = 0;
+    result->keys = malloc(sizeof(BTreeKey) * result->capacity);
+    result->payloads = malloc(sizeof(u8*) * result->capacity);
+    result->payload_sizes = malloc(sizeof(u32) * result->capacity);
+
+    if (!result->keys || !result->payloads || !result->payload_sizes) {
+        range_result_free(result);
+        return NULL;
+    }
+
+    /* Create cursor and seek to min_key */
+    Cursor* cursor = NULL;
+    Status s = cursor_create(btree, &cursor);
+    if (s != STATUS_SUCCESS || !cursor) {
+        range_result_free(result);
+        return NULL;
+    }
+
+    s = cursor_seek_gte(cursor, min_key);
+    if (s == STATUS_NOT_FOUND) {
+        /* No keys >= min_key */
+        cursor_close(cursor);
+        return result;  /* Empty result */
+    }
+
+    /* Scan until key > max_key */
+    while (!cursor_at_end(cursor)) {
+        BTreeKey key;
+        s = cursor_get_key(cursor, &key);
+        if (s != STATUS_SUCCESS) {
+            break;
+        }
+
+        /* Stop if exceeded max_key */
+        if (key > max_key) {
+            break;
+        }
+
+        /* Add to result if in range */
+        if (key >= min_key) {
+            /* Expand capacity if needed */
+            if (result->count >= result->capacity) {
+                result->capacity *= 2;
+                result->keys = realloc(result->keys, sizeof(BTreeKey) * result->capacity);
+                result->payloads = realloc(result->payloads, sizeof(u8*) * result->capacity);
+                result->payload_sizes = realloc(result->payload_sizes, sizeof(u32) * result->capacity);
+
+                if (!result->keys || !result->payloads || !result->payload_sizes) {
+                    cursor_close(cursor);
+                    range_result_free(result);
+                    return NULL;
+                }
+            }
+
+            /* Store key */
+            result->keys[result->count] = key;
+
+            /* Get and store payload */
+            u8* payload = NULL;
+            u32 size = 0;
+            s = cursor_get_value(cursor, &payload, &size);
+            if (s == STATUS_SUCCESS) {
+                result->payloads[result->count] = payload;
+                result->payload_sizes[result->count] = size;
+                result->count++;
+            }
+        }
+
+        /* Advance to next key (uses next_leaf for page crossing) */
+        s = cursor_advance(cursor);
+        if (s != STATUS_SUCCESS) {
+            break;
+        }
+    }
+
+    cursor_close(cursor);
+    return result;
+}
+
+/*
+ * Free a RangeResult structure
+ *
+ * Frees all allocated memory including keys, payloads, and the structure itself.
+ *
+ * @param result RangeResult to free (can be NULL)
+ */
+void range_result_free(RangeResult* result) {
+    if (!result) {
+        return;
+    }
+
+    if (result->keys) {
+        free(result->keys);
+    }
+
+    if (result->payloads) {
+        for (size_t i = 0; i < result->count; i++) {
+            free(result->payloads[i]);
+        }
+        free(result->payloads);
+    }
+
+    if (result->payload_sizes) {
+        free(result->payload_sizes);
+    }
+
+    free(result);
+}
+
+/* ============================================================
+ * Index Operations (P5.3)
+ * ============================================================ */
+
+/*
+ * Insert allowing duplicate keys (for indexes)
+ *
+ * Like btree_insert, but allows duplicate keys. When inserting a duplicate,
+ * the new entry is added AFTER existing entries with the same key.
+ *
+ * This is a simpler implementation that only handles root leaf case.
+ * For P5.3, we assume indexes fit in a single leaf page.
+ *
+ * @param btree         B-tree instance
+ * @param key           Key to insert
+ * @param payload       Payload data to store
+ * @param payload_size  Size of payload in bytes
+ * @return              STATUS_SUCCESS or error code
+ */
+Status btree_insert_allow_dup(BTree* btree, BTreeKey key, const u8* payload, u32 payload_size) {
+    if (!btree || !payload) {
+        return STATUS_INVALID_ARGUMENT;
+    }
+
+    /* Read root page */
+    Page page;
+    Status s = pager_read_page(btree->pager, btree->root_page_num, &page);
+    if (s != STATUS_SUCCESS) {
+        return s;
+    }
+
+    /* For P5.3, only handle root leaf case (index fits in one page) */
+    if (page.generic.header.page_type != PAGE_TYPE_INDEX_LEAF) {
+        /* Fallback to regular insert for complex cases */
+        return btree_insert(btree, key, payload, payload_size);
+    }
+
+    u16 cell_count = page.generic.header.cell_count;
+
+    /* Find insertion position (after duplicates) */
+    u16 insert_index = leaf_node_find_insert_position_allow_dup(&page, key);
+
+    /* Calculate space needed */
+    u32 new_cell_size = LEAF_CELL_SIZE(payload_size);
+    u32 pointer_array_end = LEAF_NODE_HEADER_SIZE + (cell_count + 1) * sizeof(CellPointer);
+    u32 required_space = new_cell_size + sizeof(CellPointer);
+    u32 available_space = page.generic.header.cell_content_offset - pointer_array_end;
+
+    /* Check if we have space */
+    if (available_space < required_space || cell_count >= LEAF_NODE_MAX_CELLS) {
+        /* Node full - would need split (not implemented for P5.3) */
+        return STATUS_FULL;
+    }
+
+    /* Insert the cell */
+    u16 cell_offset = page.generic.header.cell_content_offset - new_cell_size;
+    LeafCell* new_cell = (LeafCell*)(page.raw + cell_offset);
+    new_cell->key = key;
+    new_cell->payload_size = payload_size;
+    memcpy(new_cell->payload, payload, payload_size);
+
+    /* Get cell pointer array */
+    CellPointer* cell_pointers = (CellPointer*)(page.raw + LEAF_NODE_HEADER_SIZE);
+
+    /* Shift cell pointers to make room */
+    for (u16 i = cell_count; i > insert_index; i--) {
+        cell_pointers[i] = cell_pointers[i - 1];
+    }
+
+    /* Insert new cell pointer */
+    cell_pointers[insert_index] = cell_offset;
+
+    /* Update header */
+    page.generic.header.cell_count++;
+    page.generic.header.cell_content_offset = cell_offset;
+
+    /* Write back */
+    s = pager_write_page(btree->pager, btree->root_page_num, &page);
+    return s;
+}
+
+/*
+ * Insert (column_value → primary_key) mapping into index B-tree
+ *
+ * Inserts a new entry into an index, mapping a column value to a primary key.
+ * Unlike table inserts, this ALLOWS duplicate keys (multiple rows can have same age).
+ *
+ * @param btree        Index B-tree
+ * @param column_value Indexed column value (the key)
+ * @param primary_key  Primary key to map to (stored in payload)
+ * @return             STATUS_SUCCESS or error code
+ */
+Status btree_insert_index(BTree* btree, BTreeKey column_value, i64 primary_key) {
+    if (!btree) {
+        return STATUS_ERROR;
+    }
+
+    /* Create index payload (just primary_key) */
+    IndexPayload payload;
+    payload.primary_key = primary_key;
+
+    /* Use duplicate-allowing insert */
+    Status status = btree_insert_allow_dup(btree, column_value,
+                                           (const u8*)&payload, sizeof(IndexPayload));
+
+    return status;
 }
 
 /* ============================================================

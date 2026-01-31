@@ -275,6 +275,128 @@ ExecuteResult* execute_create_table(Executor* executor, CreateTableNode* node) {
 }
 
 /* ============================================================
+ * Index Building Helper (P5.3)
+ * ============================================================ */
+
+/**
+ * Build index from existing table data
+ *
+ * Scans all rows in the table and populates the index with
+ * (column_value → primary_key) mappings.
+ *
+ * @param executor     Executor instance
+ * @param index        Index entry to populate
+ * @param table        Table to scan
+ * @param column_index Column index to extract values from
+ * @return             STATUS_SUCCESS or error code
+ */
+static Status build_index_from_table(Executor* executor,
+                                    IndexEntry* index,
+                                    TableEntry* table,
+                                    int column_index) {
+    if (!executor || !index || !table) {
+        return STATUS_ERROR;
+    }
+
+    /* Open index B-tree */
+    BTree* index_btree = NULL;
+    Status status = btree_open(executor->pager, index->root_page, &index_btree);
+    if (status != STATUS_SUCCESS || !index_btree) {
+        return STATUS_ERROR;
+    }
+
+    /* Open table B-tree */
+    BTree* table_btree = NULL;
+    status = btree_open(executor->pager, table->root_page, &table_btree);
+    if (status != STATUS_SUCCESS || !table_btree) {
+        btree_close(index_btree);
+        return STATUS_ERROR;
+    }
+
+    /* Create cursor at start of table */
+    Cursor* cursor = NULL;
+    status = cursor_create(table_btree, &cursor);
+    if (status != STATUS_SUCCESS || !cursor) {
+        btree_close(table_btree);
+        btree_close(index_btree);
+        return STATUS_ERROR;
+    }
+
+    /* Scan all rows in table */
+    while (!cursor_at_end(cursor)) {
+        /* Get row primary key (from cursor key) */
+        BTreeKey primary_key;
+        status = cursor_get_key(cursor, &primary_key);
+        if (status != STATUS_SUCCESS) {
+            cursor_close(cursor);
+            btree_close(table_btree);
+            btree_close(index_btree);
+            return status;
+        }
+
+        /* Get row payload */
+        u8* row_payload = NULL;
+        u32 payload_size = 0;
+        status = cursor_get_value(cursor, &row_payload, &payload_size);
+        if (status != STATUS_SUCCESS) {
+            cursor_close(cursor);
+            btree_close(table_btree);
+            btree_close(index_btree);
+            return status;
+        }
+
+        /* Deserialize row */
+        Row* row = row_deserialize(row_payload, table->schema);
+        free(row_payload);
+
+        if (!row) {
+            cursor_advance(cursor);
+            continue;
+        }
+
+        /* Extract column value at column_index */
+        BTreeKey column_value = 0;
+
+        /* Only support INTEGER columns for P5.3 */
+        if (column_index >= 0 && column_index < (int)table->schema->column_count) {
+            if (table->schema->columns[column_index].type == TYPE_INTEGER) {
+                Value* value = row_get_value(row, column_index);
+                if (value && value->type == TYPE_INTEGER) {
+                    column_value = value->data.integer_value;
+
+                    /* Insert (column_value → primary_key) into index */
+                    status = btree_insert_index(index_btree, column_value, primary_key);
+
+                    if (status != STATUS_SUCCESS) {
+                        row_free(row);
+                        cursor_close(cursor);
+                        btree_close(table_btree);
+                        btree_close(index_btree);
+                        return status;
+                    }
+                }
+            }
+        }
+
+        row_free(row);
+
+        /* Advance to next row */
+        status = cursor_advance(cursor);
+        if (status != STATUS_SUCCESS) {
+            /* Reached end of table */
+            break;
+        }
+    }
+
+    /* Cleanup */
+    cursor_close(cursor);
+    btree_close(table_btree);
+    btree_close(index_btree);
+
+    return STATUS_SUCCESS;
+}
+
+/* ============================================================
  * CREATE INDEX Executor (P5.2)
  * ============================================================ */
 
@@ -335,16 +457,12 @@ ExecuteResult* execute_create_index(Executor* executor, CreateIndexNode* node) {
                                     NULL, 0);
     }
 
-    // NOTE: For P5.2, we SKIP index building (empty index)
-    // Reason: Index building requires btree operations not yet implemented in Phase 5
-    // This will be added in P5.3 when btree_insert for indexes is ready
-
-    // TODO P5.3: Uncomment when btree_insert_index is implemented
-    // status = build_index_from_table(executor, index, table, column_index);
-    // if (status != STATUS_SUCCESS) {
-    //     catalog_drop_index(executor->catalog, node->index_name);
-    //     return execute_result_create(STATUS_ERROR, "Failed to build index", NULL, 0);
-    // }
+    // P5.3: Build index from existing table data
+    status = build_index_from_table(executor, index, table, column_index);
+    if (status != STATUS_SUCCESS) {
+        catalog_drop_index(executor->catalog, node->index_name);
+        return execute_result_create(STATUS_ERROR, "Failed to build index", NULL, 0);
+    }
 
     char success_msg[256];
     snprintf(success_msg, sizeof(success_msg),
