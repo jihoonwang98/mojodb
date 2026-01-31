@@ -23,6 +23,8 @@ static ASTNode* parse_korean_or_expression(Parser* parser);
 static ASTNode* parse_korean_where_expression(Parser* parser);
 static JoinClauseNode* parse_korean_join_clause(Parser* parser, const char* primary_table);
 static ASTNode* parse_korean_join_on_condition(Parser* parser);
+static CreateIndexNode* parse_korean_create_index(Parser* parser);
+static DropIndexNode* parse_korean_drop_index(Parser* parser);
 
 /* ============================================================
  * CREATE TABLE Parser (Korean)
@@ -167,6 +169,132 @@ static DataType parse_korean_data_type(Parser* parser) {
     } else {
         return (DataType)-1; // Invalid
     }
+}
+
+/* ============================================================
+ * CREATE INDEX Parser (Korean) - P5.2
+ * ============================================================ */
+
+static CreateIndexNode* parse_korean_create_index(Parser* parser) {
+    // Syntax: 생성 [유일] 인덱스 index_name ON table_name(column_name);
+    // (Korean keywords with English-style structure for simplicity)
+
+    // 1. Expect 생성
+    if (parser_expect(parser, TOKEN_생성) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // 2. Check for optional 유일 (UNIQUE)
+    bool is_unique = false;
+    if (parser_match(parser, TOKEN_유일)) {
+        is_unique = true;
+        parser_advance(parser);
+    }
+
+    // 3. Expect 인덱스
+    if (parser_expect(parser, TOKEN_인덱스) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // 4. Get index name (IDENTIFIER)
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected index name after 인덱스");
+        return NULL;
+    }
+    char* index_name = strdup(parser_current_value(parser));
+    parser_advance(parser);
+
+    // 5. Expect ON (using English ON for simplicity)
+    if (parser_expect(parser, TOKEN_ON) != STATUS_SUCCESS) {
+        free(index_name);
+        return NULL;
+    }
+
+    // 6. Get table name (IDENTIFIER)
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected table name after ON");
+        free(index_name);
+        return NULL;
+    }
+    char* table_name = strdup(parser_current_value(parser));
+    parser_advance(parser);
+
+    // 7. Expect (
+    if (parser_expect(parser, TOKEN_LPAREN) != STATUS_SUCCESS) {
+        free(index_name);
+        free(table_name);
+        return NULL;
+    }
+
+    // 8. Get column name (IDENTIFIER)
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected column name");
+        free(index_name);
+        free(table_name);
+        return NULL;
+    }
+    char* column_name = strdup(parser_current_value(parser));
+    parser_advance(parser);
+
+    // 9. Expect )
+    if (parser_expect(parser, TOKEN_RPAREN) != STATUS_SUCCESS) {
+        free(index_name);
+        free(table_name);
+        free(column_name);
+        return NULL;
+    }
+
+    // 10. Optional semicolon
+    if (parser_match(parser, TOKEN_SEMICOLON)) {
+        parser_advance(parser);
+    }
+
+    // 11. Create AST node
+    CreateIndexNode* node = create_index_node_create(index_name, table_name,
+                                                     column_name, is_unique);
+
+    free(index_name);
+    free(table_name);
+    free(column_name);
+
+    return node;
+}
+
+/* ============================================================
+ * DROP INDEX Parser (Korean) - P5.2
+ * ============================================================ */
+
+static DropIndexNode* parse_korean_drop_index(Parser* parser) {
+    // Syntax: 삭제 인덱스 index_name;
+
+    // 1. Expect 삭제
+    if (parser_expect(parser, TOKEN_삭제) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // 2. Expect 인덱스
+    if (parser_expect(parser, TOKEN_인덱스) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // 3. Get index name (IDENTIFIER)
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected index name after 인덱스");
+        return NULL;
+    }
+    char* index_name = strdup(parser_current_value(parser));
+    parser_advance(parser);
+
+    // 4. Optional semicolon
+    if (parser_match(parser, TOKEN_SEMICOLON)) {
+        parser_advance(parser);
+    }
+
+    // 5. Create AST node
+    DropIndexNode* node = drop_index_node_create(index_name);
+    free(index_name);
+
+    return node;
 }
 
 /* ============================================================
@@ -1194,6 +1322,23 @@ ASTNode* parse_korean_statement(Parser* parser) {
     // Korean SQL detection requires looking at second token
     // to determine statement type
     // Pattern: <table_name> <keyword> ...
+    //
+    // NOTE: For INDEX DDL (P5.2), we support English-style CREATE/DROP syntax
+    // with Korean keywords (생성 인덱스, 삭제 인덱스) for simplicity
+
+    TokenType current = parser_current_type(parser);
+
+    // Handle CREATE/DROP INDEX with Korean keywords
+    if (current == TOKEN_생성 || current == TOKEN_삭제) {
+        Token* next = parser_peek_ahead(parser, 1);
+        if (next && next->type == TOKEN_인덱스) {
+            if (current == TOKEN_생성) {
+                return (ASTNode*)parse_korean_create_index(parser);
+            } else {
+                return (ASTNode*)parse_korean_drop_index(parser);
+            }
+        }
+    }
 
     if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
         parser_error(parser, "Korean SQL must start with table name");

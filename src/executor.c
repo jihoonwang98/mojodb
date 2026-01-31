@@ -42,6 +42,12 @@ ExecuteResult* executor_execute(Executor* executor, ASTNode* ast) {
         case AST_CREATE_TABLE:
             return execute_create_table(executor, (CreateTableNode*)ast);
 
+        case AST_CREATE_INDEX:
+            return execute_create_index(executor, (CreateIndexNode*)ast);
+
+        case AST_DROP_INDEX:
+            return execute_drop_index(executor, (DropIndexNode*)ast);
+
         case AST_INSERT:
             return execute_insert(executor, (InsertNode*)ast);
 
@@ -265,6 +271,119 @@ ExecuteResult* execute_create_table(Executor* executor, CreateTableNode* node) {
     // Success
     char success_msg[256];
     snprintf(success_msg, sizeof(success_msg), "Table '%s' created successfully", node->table_name);
+    return execute_result_create(STATUS_SUCCESS, success_msg, NULL, 0);
+}
+
+/* ============================================================
+ * CREATE INDEX Executor (P5.2)
+ * ============================================================ */
+
+ExecuteResult* execute_create_index(Executor* executor, CreateIndexNode* node) {
+    if (!executor || !node) {
+        return execute_result_create(STATUS_ERROR, "Invalid parameters", NULL, 0);
+    }
+
+    // 1. Validate table exists
+    TableEntry* table = catalog_find_table(executor->catalog, node->table_name);
+    if (!table) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg),
+                "Table '%s' does not exist", node->table_name);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    // 2. Validate column exists in table
+    int column_index = schema_find_column_index(table->schema, node->column_name);
+    if (column_index < 0) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg),
+                "Column '%s' does not exist in table '%s'",
+                node->column_name, node->table_name);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    // 3. Check for duplicate index name
+    if (catalog_find_index(executor->catalog, node->index_name) != NULL) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg),
+                "Index '%s' already exists", node->index_name);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    // 4. Create index in catalog
+    // NOTE: catalog_create_index already allocates root page and initializes it
+    Status status = catalog_create_index(executor->catalog,
+                                        node->index_name,
+                                        node->table_name,
+                                        node->column_name,
+                                        node->is_unique,
+                                        false);  // is_primary_key = false
+
+    if (status != STATUS_SUCCESS) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg),
+                "Failed to create index '%s'", node->index_name);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    // 5. Build index from existing table data
+    // Find the newly created index
+    IndexEntry* index = catalog_find_index(executor->catalog, node->index_name);
+    if (!index) {
+        return execute_result_create(STATUS_ERROR,
+                                    "Internal error: index not found after creation",
+                                    NULL, 0);
+    }
+
+    // NOTE: For P5.2, we SKIP index building (empty index)
+    // Reason: Index building requires btree operations not yet implemented in Phase 5
+    // This will be added in P5.3 when btree_insert for indexes is ready
+
+    // TODO P5.3: Uncomment when btree_insert_index is implemented
+    // status = build_index_from_table(executor, index, table, column_index);
+    // if (status != STATUS_SUCCESS) {
+    //     catalog_drop_index(executor->catalog, node->index_name);
+    //     return execute_result_create(STATUS_ERROR, "Failed to build index", NULL, 0);
+    // }
+
+    char success_msg[256];
+    snprintf(success_msg, sizeof(success_msg),
+            "Index '%s' created on %s.%s",
+            node->index_name, node->table_name, node->column_name);
+    return execute_result_create(STATUS_SUCCESS, success_msg, NULL, 0);
+}
+
+/* ============================================================
+ * DROP INDEX Executor (P5.2)
+ * ============================================================ */
+
+ExecuteResult* execute_drop_index(Executor* executor, DropIndexNode* node) {
+    if (!executor || !node) {
+        return execute_result_create(STATUS_ERROR, "Invalid parameters", NULL, 0);
+    }
+
+    // 1. Validate index exists
+    IndexEntry* index = catalog_find_index(executor->catalog, node->index_name);
+    if (!index) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg),
+                "Index '%s' does not exist", node->index_name);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    // 2. Drop index from catalog (this also frees the B-tree pages)
+    Status status = catalog_drop_index(executor->catalog, node->index_name);
+
+    if (status != STATUS_SUCCESS) {
+        char error_msg[256];
+        snprintf(error_msg, sizeof(error_msg),
+                "Failed to drop index '%s'", node->index_name);
+        return execute_result_create(STATUS_ERROR, error_msg, NULL, 0);
+    }
+
+    char success_msg[256];
+    snprintf(success_msg, sizeof(success_msg),
+            "Index '%s' dropped successfully", node->index_name);
     return execute_result_create(STATUS_SUCCESS, success_msg, NULL, 0);
 }
 

@@ -35,6 +35,10 @@ static const KeywordMapping KEYWORDS[] = {
     {"JOIN",    TOKEN_JOIN},
     {"ON",      TOKEN_ON},
 
+    /* English INDEX keywords */
+    {"INDEX",   TOKEN_INDEX},
+    {"UNIQUE",  TOKEN_UNIQUE},
+
     /* Korean logical operators */
     {"그리고",  TOKEN_그리고},
     {"또는",    TOKEN_또는},
@@ -86,6 +90,10 @@ static const KeywordMapping KEYWORDS[] = {
     {"기본",    TOKEN_기본},
     {"주요",    TOKEN_주요},
     {"키",      TOKEN_키},
+
+    /* Korean INDEX keywords */
+    {"인덱스",  TOKEN_인덱스},
+    {"유일",    TOKEN_유일},
 
     {NULL,      TOKEN_EOF}
 };
@@ -574,6 +582,8 @@ const char* token_type_name(TokenType type) {
         case TOKEN_JOIN: return "JOIN";
         case TOKEN_INNER: return "INNER";
         case TOKEN_ON: return "ON";
+        case TOKEN_INDEX: return "INDEX";
+        case TOKEN_UNIQUE: return "UNIQUE";
         case TOKEN_결합: return "결합";
         case TOKEN_내부결합: return "내부결합";
         case TOKEN_하여: return "하여";
@@ -607,6 +617,8 @@ const char* token_type_name(TokenType type) {
         case TOKEN_기본: return "기본";
         case TOKEN_주요: return "주요";
         case TOKEN_키: return "키";
+        case TOKEN_인덱스: return "인덱스";
+        case TOKEN_유일: return "유일";
 
         case TOKEN_ASTERISK: return "ASTERISK";
         case TOKEN_COMMA: return "COMMA";

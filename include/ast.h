@@ -20,6 +20,8 @@ typedef enum {
     AST_INSERT,
     AST_SELECT,
     AST_DROP_TABLE,
+    AST_CREATE_INDEX,   // CREATE INDEX DDL (P5.2)
+    AST_DROP_INDEX,     // DROP INDEX DDL (P5.2)
     AST_UPDATE,
     AST_DELETE,
 
@@ -214,6 +216,29 @@ typedef struct {
 } DropTableNode;
 
 /**
+ * CREATE INDEX AST Node (P5.2)
+ *
+ * Represents: CREATE [UNIQUE] INDEX index_name ON table_name(column_name);
+ */
+typedef struct {
+    ASTNodeType type;          // Must be AST_CREATE_INDEX
+    char* index_name;          // Index name (e.g., "idx_age")
+    char* table_name;          // Table being indexed (e.g., "users")
+    char* column_name;         // Column being indexed (e.g., "age")
+    bool is_unique;            // UNIQUE constraint flag
+} CreateIndexNode;
+
+/**
+ * DROP INDEX AST Node (P5.2)
+ *
+ * Represents: DROP INDEX index_name;
+ */
+typedef struct {
+    ASTNodeType type;          // Must be AST_DROP_INDEX
+    char* index_name;          // Index name to drop (e.g., "idx_age")
+} DropIndexNode;
+
+/**
  * UPDATE AST Node
  *
  * Represents: UPDATE table_name SET column = value WHERE condition
@@ -252,6 +277,8 @@ typedef union ASTNode {
     InsertNode insert;
     SelectNode select;
     DropTableNode drop_table;
+    CreateIndexNode create_index;  // P5.2
+    DropIndexNode drop_index;      // P5.2
     UpdateNode update;
     DeleteNode delete_node;
 
@@ -482,6 +509,36 @@ SelectNode* select_node_create(char** columns,
  * @return Newly allocated DropTableNode (caller must free with ast_free)
  */
 DropTableNode* drop_table_node_create(const char* table_name);
+
+/* ============================================================
+ * CreateIndexNode Functions (P5.2)
+ * ============================================================ */
+
+/**
+ * Create a CREATE INDEX AST node.
+ *
+ * @param index_name Index name (will be copied)
+ * @param table_name Table name (will be copied)
+ * @param column_name Column name (will be copied)
+ * @param is_unique UNIQUE constraint flag
+ * @return Newly allocated CreateIndexNode (caller must free with ast_free)
+ */
+CreateIndexNode* create_index_node_create(const char* index_name,
+                                          const char* table_name,
+                                          const char* column_name,
+                                          bool is_unique);
+
+/* ============================================================
+ * DropIndexNode Functions (P5.2)
+ * ============================================================ */
+
+/**
+ * Create a DROP INDEX AST node.
+ *
+ * @param index_name Index name (will be copied)
+ * @return Newly allocated DropIndexNode (caller must free with ast_free)
+ */
+DropIndexNode* drop_index_node_create(const char* index_name);
 
 /* ============================================================
  * UpdateNode Functions

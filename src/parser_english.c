@@ -22,6 +22,9 @@ static ASTNode* parse_and_expression(Parser* parser);
 static ASTNode* parse_or_expression(Parser* parser);
 static ASTNode* parse_join_on_condition(Parser* parser);
 static JoinClauseNode* parse_english_join_clause(Parser* parser);
+static DropTableNode* parse_english_drop_table(Parser* parser);
+static CreateIndexNode* parse_english_create_index(Parser* parser);
+static DropIndexNode* parse_english_drop_index(Parser* parser);
 
 /* ============================================================
  * CREATE TABLE Parser
@@ -155,6 +158,168 @@ static ColumnDef* parse_column_definitions(Parser* parser, size_t* count_out) {
 
     *count_out = count;
     return columns;
+}
+
+/* ============================================================
+ * DROP TABLE Parsing (P5.2)
+ * ============================================================ */
+
+static DropTableNode* parse_english_drop_table(Parser* parser) {
+    // DROP TABLE <table_name> ;
+
+    // Consume DROP
+    if (parser_expect(parser, TOKEN_DROP) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // Consume TABLE
+    if (parser_expect(parser, TOKEN_TABLE) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // Get table name
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected table name after TABLE");
+        return NULL;
+    }
+    char* table_name = strdup(parser_current_value(parser));
+    parser_advance(parser);
+
+    // Optional semicolon
+    if (parser_match(parser, TOKEN_SEMICOLON)) {
+        parser_advance(parser);
+    }
+
+    // Create AST node
+    DropTableNode* node = drop_table_node_create(table_name);
+    free(table_name);
+
+    return node;
+}
+
+/* ============================================================
+ * CREATE INDEX Parsing (P5.2)
+ * ============================================================ */
+
+static CreateIndexNode* parse_english_create_index(Parser* parser) {
+    // Syntax: CREATE [UNIQUE] INDEX index_name ON table_name(column_name);
+
+    // 1. Expect CREATE
+    if (parser_expect(parser, TOKEN_CREATE) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // 2. Check for optional UNIQUE
+    bool is_unique = false;
+    if (parser_match(parser, TOKEN_UNIQUE)) {
+        is_unique = true;
+        parser_advance(parser);
+    }
+
+    // 3. Expect INDEX
+    if (parser_expect(parser, TOKEN_INDEX) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // 4. Get index name (IDENTIFIER)
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected index name after INDEX");
+        return NULL;
+    }
+    char* index_name = strdup(parser_current_value(parser));
+    parser_advance(parser);
+
+    // 5. Expect ON
+    if (parser_expect(parser, TOKEN_ON) != STATUS_SUCCESS) {
+        free(index_name);
+        return NULL;
+    }
+
+    // 6. Get table name (IDENTIFIER)
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected table name after ON");
+        free(index_name);
+        return NULL;
+    }
+    char* table_name = strdup(parser_current_value(parser));
+    parser_advance(parser);
+
+    // 7. Expect (
+    if (parser_expect(parser, TOKEN_LPAREN) != STATUS_SUCCESS) {
+        free(index_name);
+        free(table_name);
+        return NULL;
+    }
+
+    // 8. Get column name (IDENTIFIER)
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected column name");
+        free(index_name);
+        free(table_name);
+        return NULL;
+    }
+    char* column_name = strdup(parser_current_value(parser));
+    parser_advance(parser);
+
+    // 9. Expect )
+    if (parser_expect(parser, TOKEN_RPAREN) != STATUS_SUCCESS) {
+        free(index_name);
+        free(table_name);
+        free(column_name);
+        return NULL;
+    }
+
+    // 10. Optional semicolon
+    if (parser_match(parser, TOKEN_SEMICOLON)) {
+        parser_advance(parser);
+    }
+
+    // 11. Create AST node
+    CreateIndexNode* node = create_index_node_create(index_name, table_name,
+                                                     column_name, is_unique);
+
+    free(index_name);
+    free(table_name);
+    free(column_name);
+
+    return node;
+}
+
+/* ============================================================
+ * DROP INDEX Parsing (P5.2)
+ * ============================================================ */
+
+static DropIndexNode* parse_english_drop_index(Parser* parser) {
+    // Syntax: DROP INDEX index_name;
+
+    // 1. Expect DROP
+    if (parser_expect(parser, TOKEN_DROP) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // 2. Expect INDEX
+    if (parser_expect(parser, TOKEN_INDEX) != STATUS_SUCCESS) {
+        return NULL;
+    }
+
+    // 3. Get index name (IDENTIFIER)
+    if (parser_current_type(parser) != TOKEN_IDENTIFIER) {
+        parser_error(parser, "Expected index name after INDEX");
+        return NULL;
+    }
+    char* index_name = strdup(parser_current_value(parser));
+    parser_advance(parser);
+
+    // 4. Optional semicolon
+    if (parser_match(parser, TOKEN_SEMICOLON)) {
+        parser_advance(parser);
+    }
+
+    // 5. Create AST node
+    DropIndexNode* node = drop_index_node_create(index_name);
+    free(index_name);
+
+    return node;
 }
 
 static DataType parse_data_type(Parser* parser) {
@@ -981,8 +1146,38 @@ ASTNode* parse_english_statement(Parser* parser) {
     TokenType type = parser_current_type(parser);
 
     switch (type) {
-        case TOKEN_CREATE:
-            return (ASTNode*)parse_english_create_table(parser);
+        case TOKEN_CREATE: {
+            // Peek ahead to distinguish CREATE TABLE vs CREATE INDEX
+            Token* next = parser_peek_ahead(parser, 1);
+
+            // Check for optional UNIQUE before INDEX
+            Token* next_next = parser_peek_ahead(parser, 2);
+
+            if (next && next->type == TOKEN_TABLE) {
+                return (ASTNode*)parse_english_create_table(parser);
+            } else if (next && next->type == TOKEN_INDEX) {
+                return (ASTNode*)parse_english_create_index(parser);
+            } else if (next && next->type == TOKEN_UNIQUE &&
+                       next_next && next_next->type == TOKEN_INDEX) {
+                return (ASTNode*)parse_english_create_index(parser);
+            } else {
+                parser_error(parser, "Expected TABLE or INDEX after CREATE");
+                return NULL;
+            }
+        }
+        case TOKEN_DROP: {
+            // Peek ahead to distinguish DROP TABLE vs DROP INDEX
+            Token* next = parser_peek_ahead(parser, 1);
+
+            if (next && next->type == TOKEN_TABLE) {
+                return (ASTNode*)parse_english_drop_table(parser);
+            } else if (next && next->type == TOKEN_INDEX) {
+                return (ASTNode*)parse_english_drop_index(parser);
+            } else {
+                parser_error(parser, "Expected TABLE or INDEX after DROP");
+                return NULL;
+            }
+        }
         case TOKEN_INSERT:
             return (ASTNode*)parse_english_insert(parser);
         case TOKEN_SELECT:

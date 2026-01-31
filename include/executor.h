@@ -159,6 +159,24 @@ void result_set_free(ResultSet* result_set);
 ExecuteResult* execute_create_table(Executor* executor, CreateTableNode* node);
 
 /**
+ * Execute CREATE INDEX statement (P5.2).
+ *
+ * @param executor  Executor instance
+ * @param node      CreateIndexNode AST
+ * @return          ExecuteResult (caller must free)
+ */
+ExecuteResult* execute_create_index(Executor* executor, CreateIndexNode* node);
+
+/**
+ * Execute DROP INDEX statement (P5.2).
+ *
+ * @param executor  Executor instance
+ * @param node      DropIndexNode AST
+ * @return          ExecuteResult (caller must free)
+ */
+ExecuteResult* execute_drop_index(Executor* executor, DropIndexNode* node);
+
+/**
  * Execute INSERT statement.
  *
  * @param executor  Executor instance

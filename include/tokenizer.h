@@ -52,6 +52,10 @@ typedef enum {
     TOKEN_INNER,               // INNER
     TOKEN_ON,                  // ON
 
+    /* English INDEX keywords */
+    TOKEN_INDEX,               // INDEX
+    TOKEN_UNIQUE,              // UNIQUE
+
     /* Korean JOIN keywords */
     TOKEN_결합,                // "결합" - generic join verb
     TOKEN_내부결합,            // "내부결합" - explicit INNER join
@@ -101,6 +105,10 @@ typedef enum {
     TOKEN_기본,                // PRIMARY
     TOKEN_주요,                // PRIMARY (별칭)
     TOKEN_키,                  // KEY
+
+    /* Korean INDEX keywords */
+    TOKEN_인덱스,              // INDEX
+    TOKEN_유일,                // UNIQUE
 
     /* Operators */
     TOKEN_ASTERISK,            // *

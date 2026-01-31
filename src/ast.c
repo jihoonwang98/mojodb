@@ -490,6 +490,57 @@ DropTableNode* drop_table_node_create(const char* table_name) {
 }
 
 /* ============================================================
+ * CreateIndexNode Functions (P5.2)
+ * ============================================================ */
+
+CreateIndexNode* create_index_node_create(const char* index_name,
+                                          const char* table_name,
+                                          const char* column_name,
+                                          bool is_unique) {
+    if (!index_name || !table_name || !column_name) return NULL;
+
+    CreateIndexNode* node = malloc(sizeof(CreateIndexNode));
+    if (!node) return NULL;
+
+    node->type = AST_CREATE_INDEX;
+    node->index_name = strdup(index_name);
+    node->table_name = strdup(table_name);
+    node->column_name = strdup(column_name);
+    node->is_unique = is_unique;
+
+    if (!node->index_name || !node->table_name || !node->column_name) {
+        free(node->index_name);
+        free(node->table_name);
+        free(node->column_name);
+        free(node);
+        return NULL;
+    }
+
+    return node;
+}
+
+/* ============================================================
+ * DropIndexNode Functions (P5.2)
+ * ============================================================ */
+
+DropIndexNode* drop_index_node_create(const char* index_name) {
+    if (!index_name) return NULL;
+
+    DropIndexNode* node = malloc(sizeof(DropIndexNode));
+    if (!node) return NULL;
+
+    node->type = AST_DROP_INDEX;
+
+    node->index_name = strdup(index_name);
+    if (!node->index_name) {
+        free(node);
+        return NULL;
+    }
+
+    return node;
+}
+
+/* ============================================================
  * UpdateNode Functions
  * ============================================================ */
 
@@ -634,6 +685,30 @@ void ast_free(ASTNode* node) {
                 free(drop->table_name);
             }
             free(drop);
+            break;
+        }
+
+        case AST_CREATE_INDEX: {
+            CreateIndexNode* ci = (CreateIndexNode*)node;
+            if (ci->index_name) {
+                free(ci->index_name);
+            }
+            if (ci->table_name) {
+                free(ci->table_name);
+            }
+            if (ci->column_name) {
+                free(ci->column_name);
+            }
+            free(ci);
+            break;
+        }
+
+        case AST_DROP_INDEX: {
+            DropIndexNode* di = (DropIndexNode*)node;
+            if (di->index_name) {
+                free(di->index_name);
+            }
+            free(di);
             break;
         }
 
