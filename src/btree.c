@@ -275,9 +275,13 @@ static int leaf_node_find_key(const Page* page, BTreeKey key) {
         return -1;
     }
 
-    /* Binary search through cell pointers */
+    /* Binary search through cell pointers
+     * IMPORTANT: For duplicate keys, this returns the LEFTMOST occurrence
+     * to ensure range scans capture all duplicates.
+     */
     int left = 0;
     int right = cell_count - 1;
+    int found_index = -1;  /* Track found position */
 
     while (left <= right) {
         int mid = left + (right - left) / 2;
@@ -289,7 +293,8 @@ static int leaf_node_find_key(const Page* page, BTreeKey key) {
         LeafCell* cell = (LeafCell*)(page->raw + cell_ptr);
 
         if (cell->key == key) {
-            return mid;  /* Found! */
+            found_index = mid;      /* Record this match */
+            right = mid - 1;        /* Continue searching LEFT for earlier duplicates */
         } else if (cell->key < key) {
             left = mid + 1;  /* Search right half */
         } else {
@@ -297,7 +302,7 @@ static int leaf_node_find_key(const Page* page, BTreeKey key) {
         }
     }
 
-    return -1;  /* Not found */
+    return found_index;  /* Returns leftmost occurrence or -1 */
 }
 
 /*

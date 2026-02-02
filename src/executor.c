@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdint.h>
 
 /* ============================================================
  * Executor Management Functions
@@ -622,6 +623,336 @@ ExecuteResult* execute_insert(Executor* executor, InsertNode* node) {
 /* Forward declaration for JOIN execution */
 static ExecuteResult* execute_select_with_join(Executor* executor, SelectNode* node);
 
+/* ============================================================
+ * P5.4: WHERE Clause Index Optimization
+ * ============================================================ */
+
+/**
+ * Analyze WHERE clause to determine if index can be used.
+ *
+ * Detects simple conditions like:
+ * - col = value (point query)
+ * - col > value, col < value, col >= value, col <= value (range query)
+ *
+ * For P5.4, only handles single-column conditions.
+ * Complex WHERE (AND/OR) will be addressed in future phases.
+ *
+ * @param where_clause  WHERE AST node (NULL = no WHERE)
+ * @param table_name    Table name
+ * @param catalog       Catalog to find indexes
+ * @return              IndexPlan with optimization decision
+ */
+static IndexPlan analyze_where_for_index(ASTNode* where_clause,
+                                         const char* table_name,
+                                         Catalog* catalog) {
+    // Initialize plan with no index
+    IndexPlan plan = {
+        .type = INDEX_PLAN_NONE,
+        .use_index = false,
+        .index = NULL,
+        .point_value = 0,
+        .range_min = 0,
+        .range_max = 0,
+        .indexed_column = NULL
+    };
+
+    // 1. NULL WHERE clause → No optimization needed
+    if (!where_clause) {
+        return plan;
+    }
+
+    // 2. Only handle AST_CONDITION (simple comparisons)
+    //    AST_LOGICAL_OP (AND/OR) → fallback to full scan for P5.4
+    if (where_clause->type != AST_CONDITION) {
+        return plan;  // Not supported yet
+    }
+
+    ConditionNode* cond = (ConditionNode*)where_clause;
+
+    // 3. Verify pattern: <column> <op> <literal>
+    //    Example: age > 20
+    if (!cond->left_operand || !cond->right_operand ||
+        cond->left_operand->type != AST_IDENTIFIER ||
+        cond->right_operand->type != AST_LITERAL) {
+        return plan;  // Not indexable
+    }
+
+    // 4. Extract column name and value
+    IdentifierNode* id_node = (IdentifierNode*)cond->left_operand;
+    LiteralNode* lit_node = (LiteralNode*)cond->right_operand;
+
+    char* column_name = id_node->name;
+
+    // Only support INTEGER columns for P5.4
+    if (!lit_node->value || lit_node->value->type != TYPE_INTEGER) {
+        return plan;  // TEXT indexing not supported yet
+    }
+
+    BTreeKey value = lit_node->value->data.integer_value;
+
+    // 5. Check if column has an index
+    IndexEntry* index = catalog_find_index_for_column(catalog,
+                                                      table_name,
+                                                      column_name);
+    if (!index) {
+        return plan;  // No index on this column
+    }
+
+    // 6. Determine plan type based on operator
+    plan.use_index = true;
+    plan.index = index;
+    plan.indexed_column = column_name;
+
+    switch (cond->operator) {
+        case TOKEN_EQUALS:  // col = value
+            plan.type = INDEX_PLAN_POINT;
+            plan.point_value = value;
+            break;
+
+        case TOKEN_GT:  // col > value
+            plan.type = INDEX_PLAN_RANGE;
+            plan.range_min = value + 1;
+            plan.range_max = INT64_MAX;
+            break;
+
+        case TOKEN_GE:  // col >= value
+            plan.type = INDEX_PLAN_RANGE;
+            plan.range_min = value;
+            plan.range_max = INT64_MAX;
+            break;
+
+        case TOKEN_LT:  // col < value
+            plan.type = INDEX_PLAN_RANGE;
+            plan.range_min = INT64_MIN;
+            plan.range_max = value - 1;
+            break;
+
+        case TOKEN_LE:  // col <= value
+            plan.type = INDEX_PLAN_RANGE;
+            plan.range_min = INT64_MIN;
+            plan.range_max = value;
+            break;
+
+        case TOKEN_NE:  // col != value (not indexable efficiently)
+        default:
+            plan.use_index = false;  // Fallback to full scan
+            break;
+    }
+
+    return plan;
+}
+
+/**
+ * Execute point query using index: WHERE col = value
+ *
+ * Algorithm:
+ * 1. Open index B-tree
+ * 2. Use btree_search_range for point query to handle duplicates
+ * 3. Get primary key(s) from index payload
+ * 4. Fetch actual row(s) from table B-tree
+ * 5. Add to result set
+ *
+ * Complexity: O(log n + k) where k = number of matching rows
+ *
+ * @param plan         Index plan (must be INDEX_PLAN_POINT)
+ * @param executor     Executor context
+ * @param table_entry  Table entry
+ * @param schema       Table schema
+ * @param rs           Result set to populate
+ * @param node         SELECT node (for column projection)
+ */
+static void execute_indexed_point_query(IndexPlan* plan,
+                                        Executor* executor,
+                                        TableEntry* table_entry,
+                                        TableSchema* schema,
+                                        ResultSet* rs,
+                                        SelectNode* node) {
+    if (!plan || plan->type != INDEX_PLAN_POINT) {
+        return;  // Invalid plan
+    }
+
+    // 1. Open index B-tree
+    BTree index_btree;
+    index_btree.pager = executor->pager;
+    index_btree.root_page_num = plan->index->root_page;
+
+    // 2. Use btree_search_range for point query to handle duplicates
+    //    Example: age = 25 might match multiple users
+    RangeResult* index_results = btree_search_range(&index_btree,
+                                                     plan->point_value,
+                                                     plan->point_value);
+    if (!index_results) {
+        return;  // No matches
+    }
+
+    // 3. Open table B-tree for fetching actual rows
+    BTree table_btree;
+    table_btree.pager = executor->pager;
+    table_btree.root_page_num = table_entry->root_page;
+
+    // 4. For each matching index entry, fetch actual row
+    for (size_t i = 0; i < index_results->count; i++) {
+        // a. Extract primary key from index payload
+        IndexPayload* ip = (IndexPayload*)index_results->payloads[i];
+        BTreeKey primary_key = ip->primary_key;
+
+        // b. Fetch row from table B-tree using primary key
+        Cursor* table_cursor = NULL;
+        Status s = cursor_create(&table_btree, &table_cursor);
+        if (s != STATUS_SUCCESS) {
+            continue;
+        }
+
+        // Seek to primary key in table
+        s = cursor_seek(table_cursor, primary_key);
+        if (s != STATUS_SUCCESS) {
+            cursor_close(table_cursor);
+            continue;
+        }
+
+        // c. Get row payload
+        u8* payload = NULL;
+        u32 payload_size = 0;
+        s = cursor_get_value(table_cursor, &payload, &payload_size);
+        if (s != STATUS_SUCCESS) {
+            cursor_close(table_cursor);
+            continue;
+        }
+
+        // d. Deserialize row
+        Row* row = row_deserialize(payload, schema);
+        free(payload);
+
+        if (row) {
+            // e. Add to result set (same as full scan logic)
+            if (node->column_count == 0) {
+                // SELECT * - all columns
+                result_set_add_row(rs, row->values);
+            } else {
+                // SELECT specific columns
+                Value* filtered_values = malloc(node->column_count * sizeof(Value));
+                if (filtered_values) {
+                    for (size_t j = 0; j < node->column_count; j++) {
+                        int col_index = schema_find_column_index(schema, node->columns[j]);
+                        if (col_index >= 0) {
+                            filtered_values[j] = row->values[col_index];
+                        }
+                    }
+                    result_set_add_row(rs, filtered_values);
+                    free(filtered_values);
+                }
+            }
+            row_free(row);
+        }
+
+        cursor_close(table_cursor);
+    }
+
+    // 5. Cleanup
+    range_result_free(index_results);
+}
+
+/**
+ * Execute range query using index: WHERE col > value, etc.
+ *
+ * Algorithm:
+ * 1. Open index B-tree
+ * 2. Use btree_search_range(min, max) to get matching primary keys
+ * 3. For each primary key, fetch actual row from table
+ * 4. Add to result set
+ *
+ * Complexity: O(log n + k) where k = number of matching rows
+ *
+ * @param plan         Index plan (must be INDEX_PLAN_RANGE)
+ * @param executor     Executor context
+ * @param table_entry  Table entry
+ * @param schema       Table schema
+ * @param rs           Result set to populate
+ * @param node         SELECT node (for column projection)
+ */
+static void execute_indexed_range_query(IndexPlan* plan,
+                                        Executor* executor,
+                                        TableEntry* table_entry,
+                                        TableSchema* schema,
+                                        ResultSet* rs,
+                                        SelectNode* node) {
+    if (!plan || plan->type != INDEX_PLAN_RANGE) {
+        return;  // Invalid plan
+    }
+
+    // 1. Open index B-tree
+    BTree index_btree;
+    index_btree.pager = executor->pager;
+    index_btree.root_page_num = plan->index->root_page;
+
+    // 2. Range scan on index
+    RangeResult* index_results = btree_search_range(&index_btree,
+                                                     plan->range_min,
+                                                     plan->range_max);
+    if (!index_results) {
+        return;  // No matches
+    }
+
+    // 3. Open table B-tree
+    BTree table_btree;
+    table_btree.pager = executor->pager;
+    table_btree.root_page_num = table_entry->root_page;
+
+    // 4. Fetch each matching row (same as point query)
+    for (size_t i = 0; i < index_results->count; i++) {
+        IndexPayload* ip = (IndexPayload*)index_results->payloads[i];
+        BTreeKey primary_key = ip->primary_key;
+
+        // Fetch and add row (same logic as execute_indexed_point_query)
+        Cursor* table_cursor = NULL;
+        Status s = cursor_create(&table_btree, &table_cursor);
+        if (s != STATUS_SUCCESS) {
+            continue;
+        }
+
+        s = cursor_seek(table_cursor, primary_key);
+        if (s != STATUS_SUCCESS) {
+            cursor_close(table_cursor);
+            continue;
+        }
+
+        u8* payload = NULL;
+        u32 payload_size = 0;
+        s = cursor_get_value(table_cursor, &payload, &payload_size);
+        if (s != STATUS_SUCCESS) {
+            cursor_close(table_cursor);
+            continue;
+        }
+
+        Row* row = row_deserialize(payload, schema);
+        free(payload);
+
+        if (row) {
+            // Add to result set (same projection logic)
+            if (node->column_count == 0) {
+                result_set_add_row(rs, row->values);
+            } else {
+                Value* filtered_values = malloc(node->column_count * sizeof(Value));
+                if (filtered_values) {
+                    for (size_t j = 0; j < node->column_count; j++) {
+                        int col_index = schema_find_column_index(schema, node->columns[j]);
+                        if (col_index >= 0) {
+                            filtered_values[j] = row->values[col_index];
+                        }
+                    }
+                    result_set_add_row(rs, filtered_values);
+                    free(filtered_values);
+                }
+            }
+            row_free(row);
+        }
+
+        cursor_close(table_cursor);
+    }
+
+    range_result_free(index_results);
+}
+
 ExecuteResult* execute_select(Executor* executor, SelectNode* node) {
     if (!executor || !node) {
         return execute_result_create(STATUS_ERROR, "Invalid parameters", NULL, 0);
@@ -685,15 +1016,28 @@ ExecuteResult* execute_select(Executor* executor, SelectNode* node) {
         return execute_result_create(STATUS_ERROR, "Failed to create result set", NULL, 0);
     }
 
-    // Scan B-tree and deserialize rows
-    BTree btree;
-    btree.pager = executor->pager;
-    btree.root_page_num = entry->root_page;
+    // ⭐ P5.4: Analyze WHERE clause for index optimization
+    IndexPlan plan = analyze_where_for_index(node->where, node->table_name, executor->catalog);
 
-    Cursor* cursor = NULL;
-    Status cursor_status = cursor_create(&btree, &cursor);
-    if (cursor_status == STATUS_SUCCESS) {
-        while (!cursor_at_end(cursor)) {
+    // ⭐ P5.4: Choose execution path based on plan
+    if (plan.use_index && plan.type == INDEX_PLAN_POINT) {
+        // Path 1: Index point query (O(log n + k))
+        execute_indexed_point_query(&plan, executor, entry, schema, rs, node);
+
+    } else if (plan.use_index && plan.type == INDEX_PLAN_RANGE) {
+        // Path 2: Index range query (O(log n + k))
+        execute_indexed_range_query(&plan, executor, entry, schema, rs, node);
+
+    } else {
+        // Path 3: Full table scan (O(n)) - fallback
+        BTree btree;
+        btree.pager = executor->pager;
+        btree.root_page_num = entry->root_page;
+
+        Cursor* cursor = NULL;
+        Status cursor_status = cursor_create(&btree, &cursor);
+        if (cursor_status == STATUS_SUCCESS) {
+            while (!cursor_at_end(cursor)) {
             // Get payload from current cell
             u8* payload = NULL;
             u32 payload_size = 0;
@@ -733,9 +1077,10 @@ ExecuteResult* execute_select(Executor* executor, SelectNode* node) {
                 }
             }
 
-            cursor_advance(cursor);
+                cursor_advance(cursor);
+            }
+            cursor_close(cursor);
         }
-        cursor_close(cursor);
     }
 
     // Success message

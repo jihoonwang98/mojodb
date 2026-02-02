@@ -5,6 +5,7 @@
 #include "catalog.h"
 #include "ast.h"
 #include "row.h"
+#include "btree.h"
 #include <stddef.h>
 
 /* ============================================================
@@ -43,6 +44,32 @@ typedef struct {
     ResultSet* result_set;   // Query results for SELECT (owned, must free, NULL otherwise)
     size_t rows_affected;    // Number of rows affected (INSERT/UPDATE/DELETE)
 } ExecuteResult;
+
+/* ============================================================
+ * Index Plan Structures (P5.4 - Query Optimization)
+ * ============================================================ */
+
+/**
+ * Index plan type - How to use index for WHERE clause
+ */
+typedef enum {
+    INDEX_PLAN_NONE,         // No index available → Full table scan
+    INDEX_PLAN_POINT,        // Point query: col = value (exact match)
+    INDEX_PLAN_RANGE,        // Range query: col > value, col < value, etc.
+} IndexPlanType;
+
+/**
+ * Index execution plan for WHERE clause
+ */
+typedef struct {
+    IndexPlanType type;      // Plan type
+    bool use_index;          // True if index will be used
+    IndexEntry* index;       // Index to use (NULL if no index)
+    BTreeKey point_value;    // Point query value (for INDEX_PLAN_POINT)
+    BTreeKey range_min;      // Range query min (for INDEX_PLAN_RANGE)
+    BTreeKey range_max;      // Range query max (for INDEX_PLAN_RANGE)
+    char* indexed_column;    // Column name that has index
+} IndexPlan;
 
 /* ============================================================
  * Executor Structure
