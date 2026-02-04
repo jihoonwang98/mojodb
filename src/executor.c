@@ -141,6 +141,7 @@ ResultSet* result_set_create(const char** column_names, size_t column_count) {
     rs->column_count = column_count;
     rs->rows = NULL;
     rs->row_count = 0;
+    rs->capacity = 0;  // P5.5: Start with 0, will grow as needed
 
     return rs;
 }
@@ -150,13 +151,16 @@ Status result_set_add_row(ResultSet* result_set, const Value* row) {
         return STATUS_ERROR;
     }
 
-    // Reallocate rows array
-    Value*** new_rows = realloc(result_set->rows,
-                                (result_set->row_count + 1) * sizeof(Value**));
-    if (!new_rows) {
-        return STATUS_ERROR;
+    // P5.5: Exponential growth to avoid O(n²) reallocation
+    if (result_set->row_count >= result_set->capacity) {
+        size_t new_capacity = result_set->capacity == 0 ? 16 : result_set->capacity * 2;
+        Value*** new_rows = realloc(result_set->rows, new_capacity * sizeof(Value**));
+        if (!new_rows) {
+            return STATUS_ERROR;
+        }
+        result_set->rows = new_rows;
+        result_set->capacity = new_capacity;
     }
-    result_set->rows = new_rows;
 
     // Allocate new row
     Value** new_row = malloc(result_set->column_count * sizeof(Value*));
@@ -1129,8 +1133,22 @@ static ExecuteResult* execute_select_with_join(Executor* executor, SelectNode* n
         .pager = executor->pager
     };
 
-    // Execute nested loop join (returns full result with all columns)
-    ResultSet* full_result = execute_nested_loop_join(&ctx);
+    // P5.5: Analyze ON clause for index optimization
+    JoinPlan plan = analyze_join_for_index(ctx.on_condition,
+                                           left_table,
+                                           right_table,
+                                           executor->catalog);
+
+    // Choose execution strategy
+    ResultSet* full_result = NULL;
+
+    if (plan.use_index && plan.strategy == JOIN_STRATEGY_INDEX_NLJ) {
+        // Path 1: Index Nested Loop Join (O(n × log m))
+        full_result = execute_index_nested_loop_join(&ctx, &plan);
+    } else {
+        // Path 2: Nested Loop Join (O(n × m)) - fallback
+        full_result = execute_nested_loop_join(&ctx);
+    }
 
     if (!full_result) {
         return execute_result_create(STATUS_ERROR, "JOIN execution failed", NULL, 0);

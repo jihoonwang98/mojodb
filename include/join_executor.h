@@ -9,6 +9,28 @@
 #include "schema.h"
 
 /**
+ * JOIN 실행 전략 타입
+ */
+typedef enum {
+    JOIN_STRATEGY_NESTED_LOOP,      // Baseline: Full scan O(n×m)
+    JOIN_STRATEGY_INDEX_NLJ,        // Index Nested Loop Join O(n×log m)
+} JoinStrategy;
+
+/**
+ * JOIN 실행 계획 (P5.5: Index NLJ 최적화용)
+ *
+ * ON 절을 분석하여 인덱스 사용 가능 여부를 결정한다.
+ */
+typedef struct {
+    JoinStrategy strategy;          // 실행 전략
+    bool use_index;                 // 인덱스 사용 여부
+    IndexEntry* right_index;        // 오른쪽 테이블 인덱스 (NULL이면 미사용)
+    char* left_column;              // 왼쪽 테이블 조인 컬럼명
+    char* right_column;             // 오른쪽 테이블 조인 컬럼명
+    bool is_equality_join;          // = 연산자 사용 여부
+} JoinPlan;
+
+/**
  * JOIN 실행을 위한 컨텍스트 구조체
  *
  * Nested loop join 알고리즘 실행에 필요한 모든 정보를 담는다.
@@ -33,6 +55,35 @@ typedef struct {
  * @return 조인된 ResultSet (호출자가 free 해야 함), 실패 시 NULL
  */
 ResultSet* execute_nested_loop_join(JoinContext* context);
+
+/**
+ * P5.5: ON 절을 분석하여 최적 JOIN 전략 결정
+ *
+ * 인덱스 사용 가능 여부를 판단하고 실행 계획을 반환한다.
+ * Equality join + 오른쪽 테이블에 인덱스가 있으면 Index NLJ 사용.
+ *
+ * @param on_clause     ON 절 AST 노드
+ * @param left_table    왼쪽 테이블 엔트리
+ * @param right_table   오른쪽 테이블 엔트리
+ * @param catalog       카탈로그 (인덱스 검색용)
+ * @return              JOIN 실행 계획
+ */
+JoinPlan analyze_join_for_index(ASTNode* on_clause,
+                                TableEntry* left_table,
+                                TableEntry* right_table,
+                                Catalog* catalog);
+
+/**
+ * P5.5: Index Nested Loop Join 실행
+ *
+ * 인덱스를 활용하여 O(n×log m) 복잡도로 JOIN을 수행한다.
+ * 왼쪽 테이블을 스캔하며 각 row에 대해 오른쪽 테이블 인덱스를 조회.
+ *
+ * @param ctx           JOIN 컨텍스트
+ * @param plan          JOIN 계획 (INDEX_NLJ 전략)
+ * @return              조인된 ResultSet, 실패 시 NULL
+ */
+ResultSet* execute_index_nested_loop_join(JoinContext* ctx, JoinPlan* plan);
 
 /**
  * JOIN ON 조건 평가 (P4.5: STUB 구현)

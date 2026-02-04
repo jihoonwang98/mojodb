@@ -17,12 +17,14 @@
  *
  * Used for SELECT queries that return data.
  * Rows are stored as a 2D array of Value pointers.
+ * P5.5: Added capacity for efficient row addition (avoids O(n²) realloc)
  */
 typedef struct {
     char** column_names;     // Array of column names (owned, must free)
     size_t column_count;     // Number of columns
     Value*** rows;           // 2D array of values [row][col] (owned, must free)
     size_t row_count;        // Number of rows
+    size_t capacity;         // Allocated capacity (for efficient growth)
 } ResultSet;
 
 /* ============================================================
