@@ -1332,12 +1332,18 @@ ASTNode* parse_korean_statement(Parser* parser) {
     if (current == TOKEN_생성 || current == TOKEN_삭제) {
         Token* next = parser_peek_ahead(parser, 1);
         if (next && next->type == TOKEN_인덱스) {
+            ASTNode* result = NULL;
             if (current == TOKEN_생성) {
-                return (ASTNode*)parse_korean_create_index(parser);
+                result = (ASTNode*)parse_korean_create_index(parser);
             } else {
-                return (ASTNode*)parse_korean_drop_index(parser);
+                result = (ASTNode*)parse_korean_drop_index(parser);
             }
+            // P5.5: Free peeked token to prevent memory leak
+            token_free(next);
+            return result;
         }
+        // P5.5: Free peeked token even if not INDEX
+        if (next) token_free(next);
     }
 
     if (parser_current_type(parser) != TOKEN_IDENTIFIER) {

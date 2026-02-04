@@ -1153,30 +1153,39 @@ ASTNode* parse_english_statement(Parser* parser) {
             // Check for optional UNIQUE before INDEX
             Token* next_next = parser_peek_ahead(parser, 2);
 
+            ASTNode* result = NULL;
             if (next && next->type == TOKEN_TABLE) {
-                return (ASTNode*)parse_english_create_table(parser);
+                result = (ASTNode*)parse_english_create_table(parser);
             } else if (next && next->type == TOKEN_INDEX) {
-                return (ASTNode*)parse_english_create_index(parser);
+                result = (ASTNode*)parse_english_create_index(parser);
             } else if (next && next->type == TOKEN_UNIQUE &&
                        next_next && next_next->type == TOKEN_INDEX) {
-                return (ASTNode*)parse_english_create_index(parser);
+                result = (ASTNode*)parse_english_create_index(parser);
             } else {
                 parser_error(parser, "Expected TABLE or INDEX after CREATE");
-                return NULL;
             }
+
+            // P5.5: Free peeked tokens to prevent memory leak
+            if (next) token_free(next);
+            if (next_next) token_free(next_next);
+            return result;
         }
         case TOKEN_DROP: {
             // Peek ahead to distinguish DROP TABLE vs DROP INDEX
             Token* next = parser_peek_ahead(parser, 1);
 
+            ASTNode* result = NULL;
             if (next && next->type == TOKEN_TABLE) {
-                return (ASTNode*)parse_english_drop_table(parser);
+                result = (ASTNode*)parse_english_drop_table(parser);
             } else if (next && next->type == TOKEN_INDEX) {
-                return (ASTNode*)parse_english_drop_index(parser);
+                result = (ASTNode*)parse_english_drop_index(parser);
             } else {
                 parser_error(parser, "Expected TABLE or INDEX after DROP");
-                return NULL;
             }
+
+            // P5.5: Free peeked token to prevent memory leak
+            if (next) token_free(next);
+            return result;
         }
         case TOKEN_INSERT:
             return (ASTNode*)parse_english_insert(parser);
